@@ -1,8 +1,10 @@
 /* Receiver nodes over I2C (node_wire.h). One firmware, two roles, kept in flash:
  *   master (role 0, the default): the board with the LoRa module. It scans the pilots assigned to
- *     receiver 0 itself and polls receiver nodes 1..4 for the rest (SDA D7, SCL D6).
+ *     receiver 0 itself and polls receiver nodes 1..4 for the rest.
  *   node n (role 1..4): scans the pilots the master assigns to it and answers the master's polls
- *     at I2C address 0x10 + n (SDA D4, SCL D5). No LoRa.
+ *     at I2C address 0x10 + n. No LoRa.
+ * Every board: SDA on D7, SCL on D6 (a receiver set up with ROLE NODE n SWAP takes them the other
+ * way round).
  * GPL-3.0-or-later. */
 #pragma once
 #include <stdbool.h>
@@ -16,9 +18,10 @@ extern "C" {
 
 /* The role saved in flash (0 = master, 1..4 = node). Call after nvs_flash_init. */
 uint8_t node_link_load_role(void);
-/* Save a new role; it takes effect at the next boot. */
+/* Save a new role (bit 7 on a node: SDA/SCL swapped); it takes effect at the next boot. */
 esp_err_t node_link_save_role(uint8_t role);
 uint8_t node_link_role(void);
+bool node_link_node_swapped(void);
 /* Node: whether the I2C slave and its task started ("ESP_OK"), and the master's requests and
  * reads seen so far (ROLE?). */
 void node_link_node_status(const char **i2c, bool *task, uint32_t *rx, uint32_t *tx, uint32_t *bad);

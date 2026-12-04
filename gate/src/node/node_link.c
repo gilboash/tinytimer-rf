@@ -23,8 +23,9 @@
  * moving), as SDA it could look like a START to the nodes. */
 #define MASTER_SDA 12 /* D7 */
 #define MASTER_SCL 11 /* D6 */
-#define NODE_SDA 23   /* D4 */
-#define NODE_SCL 24   /* D5 */
+/* Receivers use the same two pins as the master, so every board is wired the same way. */
+#define NODE_SDA MASTER_SDA
+#define NODE_SCL MASTER_SCL
 #define BUS_HZ 100000
 #define POLL_MS 50
 #define PROBE_EVERY 20     /* polls between visits to a receiver with no pilots (once a second) */
@@ -34,6 +35,7 @@
 #define NVS_KEY_ROLE "role"
 
 static uint8_t role;
+static bool node_swapped;  /* ROLE NODE n SWAP: this receiver's SDA and SCL wires are the other way round */
 
 static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
@@ -41,15 +43,16 @@ uint8_t node_link_load_role(void) {
     nvs_handle_t h;
     uint8_t v = 0;
     if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &h) == ESP_OK) {
-        if (nvs_get_u8(h, NVS_KEY_ROLE, &v) != ESP_OK || v > GATE_MAX_NODES) v = 0;
+        if (nvs_get_u8(h, NVS_KEY_ROLE, &v) != ESP_OK || (v & 0x7F) > GATE_MAX_NODES) v = 0;
         nvs_close(h);
     }
-    role = v;
+    role = v & 0x7F;
+    node_swapped = role && (v & 0x80);
     return role;
 }
 
 esp_err_t node_link_save_role(uint8_t r) {
-    if (r > GATE_MAX_NODES) return ESP_ERR_INVALID_ARG;
+    if ((r & 0x7F) > GATE_MAX_NODES) return ESP_ERR_INVALID_ARG;
     nvs_handle_t h;
     esp_err_t e = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h);
     if (e != ESP_OK) return e;
@@ -60,6 +63,7 @@ esp_err_t node_link_save_role(uint8_t r) {
 }
 
 uint8_t node_link_role(void) { return role; }
+bool node_link_node_swapped(void) { return node_swapped; }
 
 
 /* ======================================================================= node ==== */
@@ -107,8 +111,8 @@ static IRAM_ATTR bool on_request(i2c_slave_dev_handle_t h, const i2c_slave_reque
 static esp_err_t slave_open(void) {
     i2c_slave_config_t c = {
         .i2c_port = I2C_NUM_0,
-        .sda_io_num = NODE_SDA,
-        .scl_io_num = NODE_SCL,
+        .sda_io_num = node_swapped ? NODE_SCL : NODE_SDA,
+        .scl_io_num = node_swapped ? NODE_SDA : NODE_SCL,
         .clk_source = I2C_CLK_SRC_DEFAULT,
         .send_buf_depth = 128,
         .receive_buf_depth = 128,

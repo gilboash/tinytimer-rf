@@ -427,21 +427,23 @@ static bool handle_gate(char *line) {
             bool task;
             uint32_t rx, tx, bad;
             node_link_node_status(&i2c, &task, &rx, &tx, &bad);
-            link_printf("ROLE {\"role\":%u,\"addr\":\"0x%02x\",\"i2c\":\"%s\",\"task\":%d,\"requests\":%" PRIu32
+            link_printf("ROLE {\"role\":%u,\"swapped\":%d,\"addr\":\"0x%02x\",\"i2c\":\"%s\",\"task\":%d,\"requests\":%" PRIu32
                         ",\"reads\":%" PRIu32 ",\"refused\":%" PRIu32 "}\n",
-                        node_link_role(), NW_ADDR_BASE + node_link_role(), i2c, task, rx, tx, bad);
+                        node_link_role(), node_link_node_swapped(), NW_ADDR_BASE + node_link_role(), i2c, task, rx, tx, bad);
         }
     } else if (!strcmp(line, "NODES?")) {
         reply_add("NODES {");
         reply_nodes();
         reply_add("}\n");
         reply_send();
-    } else if (!strcmp(line, "ROLE MASTER") || (sscanf(line, "ROLE NODE %" SCNu32 " %c", &a, &extra) == 1 && a >= 1 && a <= GATE_MAX_NODES)) {
-        /* ROLE MASTER | ROLE NODE <1-4>: saved, then the board restarts into it. */
+    } else if (!strcmp(line, "ROLE MASTER") || (sscanf(line, "ROLE NODE %" SCNu32 " %c", &a, &extra) >= 1 && a >= 1 && a <= GATE_MAX_NODES)) {
+        /* ROLE MASTER | ROLE NODE <1-4> [SWAP]: saved, then the board restarts into it. SWAP: this
+         * receiver's SDA is on D6 and SCL on D7. */
         uint8_t r = strcmp(line, "ROLE MASTER") ? (uint8_t)a : 0;
+        if (r && strstr(line, " SWAP")) r |= 0x80;
         esp_err_t e = node_link_save_role(r);
         if (e != ESP_OK) { link_printf("ERR role %s\n", esp_err_to_name(e)); return true; }
-        link_printf("OK restarting as %s %u\n", r ? "node" : "master", r);
+        link_printf("OK restarting as %s %u%s\n", r ? "node" : "master", r & 0x7F, (r & 0x80) ? " (SDA D6, SCL D7)" : "");
         vTaskDelay(pdMS_TO_TICKS(200));
         esp_restart();
     } else if (sscanf(line, "RX %" SCNu32 " %" SCNu32 " %c", &n, &a, &extra) == 2) {

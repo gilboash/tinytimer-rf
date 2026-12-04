@@ -313,8 +313,8 @@ work as before; to them it is still one gate with 8 pilots.
 |---|---|---|
 | GND | GND | GND |
 | VIN (red), carrying **5 V** | **5V** pin | **5V** pin |
-| SDA | **D7** | **D4** |
-| SCL | **D6** | **D5** |
+| SDA | **D7** | **D7** |
+| SCL | **D6** | **D6** |
 
 - **One power source.** The power bank (or a computer) plugs into the **master's USB-C only**; the master's 5V pin
   feeds every receiver through the red wire. **Never connect USB to a receiver while its hub cable is attached**
@@ -325,8 +325,9 @@ work as before; to them it is still one gate with 8 pilots.
 - **No resistors needed.** Every board turns on its own I2C pull-ups. With long cables or bus errors add one
   4.7 kΩ from SDA to 3V3 and one from SCL to 3V3, on the master only.
 - **Cable colours vary.** Match the wires to the hub's printed GND / VIN / SDA / SCL labels with a meter.
-- **The master's D6 and D7** sit next to the LoRa module's pins; D6 is on the left row under the module (unused by
-  it), D7 on the right row.
+- **Every board uses the same two pins**, SDA on D7 and SCL on D6. On the master D6 is on the left row under the
+  LoRa module (unused by it) and D7 on the right row. A receiver wired the other way round (SDA on D6) still works
+  if you set it up with `ROLE NODE <n> SWAP`.
 - Keep the bus short (well under 50 cm) and the 5.8 GHz antennas a few cm apart.
 
 ### Setting up
@@ -433,7 +434,7 @@ set by pairing; see [Pairing](#pairing-a-gate-and-a-base).
 | A pilot is counted when another one flies | Cross-talk between seats. The passes table on `/base` has an **Other seat** column that shows which other pilot was strongest at that crossing. Raise that pilot's enter threshold above the leakage, or move a pilot to another channel. |
 | The base never hears the gate after flashing | Both must run this firmware (the same LoRa protocol version), be on the same **region**, and be on the same network: a gate paired to another base ignores this one. On `/base` the Pairing card counts packets heard from another network; if that grows, the gate is paired elsewhere. Pair again (see [Pairing](#pairing-a-gate-and-a-base)). |
 | Pairing says "No gate answered" | The gate is off, on the other region, or already paired. Unpair it from its old base, or press **Accept pairing** on its own page over USB, then pair again. |
-| A receiver shows **not answering** | On the gate's page (gate on USB) type `NODES SCAN` in the terminal: it lists every address that answers (receiver *n* is `0x1n`) and whether SDA and SCL idle high. `NODES LINES` checks each wire by timing how fast it rises after the master lets go: a few µs means a powered board's pull-up is on it, `-1` means nothing is (the unused D5 is measured too, as a control that should read `-1`). Both wires fast but nothing answering: check the receiver's wires land on **D4/D5**, not D6/D7. `NODES SWAP` swaps the master's SDA and SCL in case the cable is wired the other way round. Check the receiver's role (`ROLE?` with it on USB). |
+| A receiver shows **not answering** | On the gate's page (gate on USB) type `NODES SCAN` in the terminal: it lists every address that answers (receiver *n* is `0x1n`) and whether SDA and SCL idle high. `NODES LINES` checks each wire by timing how fast it rises after the master lets go: a few µs means a powered board's pull-up is on it, `-1` means nothing is (the unused D5 is measured too, as a control that should read `-1`). Both wires fast but nothing answering: check each receiver has SDA on **D7** and SCL on **D6** (or was set up with `ROLE NODE <n> SWAP`), and its role with `ROLE?` on USB, which also says whether its I2C side started and how many polls it has seen. `NODES SWAP` swaps the master's SDA and SCL in case the cable is wired the other way round. Check the receiver's role (`ROLE?` with it on USB). |
 | Laps are missing | A pass lost over LoRa is retransmitted until acknowledged; check the link on `/base` (RSSI, SNR, "repeats", "dropped"). |
 | The upload fails or the board will not appear | See [Flashing](#flashing): use a data cable, try another port, and use the BOOT/reset sequence. |
 | Serial terminal shows nothing from the C5 | Its USB port is silent unless the host raises DTR; open it with DTR high. |
