@@ -335,7 +335,7 @@ static void send_gate(void) {
 /* Returns true if the line was a lap-timer command. */
 static bool handle_gate(char *line) {
     uint32_t n, a, b;
-    char extra;
+    char extra, region_w[32];
     if (!strcmp(line, "GATE?")) {
         send_gate();
     } else if (sscanf(line, "PILOT %" SCNu32 " %" SCNu32 " %c", &n, &a, &extra) == 2 && a <= 9999) {
@@ -386,10 +386,24 @@ static bool handle_gate(char *line) {
     } else if (!strcmp(line, "LORA?")) {
         lora_stats_t st;
         lora_link_stats(&st);
+        lora_net_t nt;
+        lora_link_net(&nt);
         link_printf("LORA {\"up\":%d,\"err\":%d,\"freq\":%.1f,\"sf\":%d,\"tx\":%u,\"acked\":%u,\"retries\":%u,"
-                    "\"dropped\":%u,\"pending\":%u,\"rx\":%u,\"cfg_rx\":%u,\"rssi\":%d,\"snr\":%d}\n",
+                    "\"dropped\":%u,\"pending\":%u,\"rx\":%u,\"cfg_rx\":%u,\"rssi\":%d,\"snr\":%d,"
+                    "\"net\":%u,\"region\":\"%s\",\"pair_s\":%u,\"other_net\":%u}\n",
                     st.up, st.err, (double)st.freq_mhz, st.sf, st.tx, st.acked, st.retries, st.dropped, st.pending,
-                    st.rx, st.cfg_rx, st.last_rssi, st.last_snr);
+                    st.rx, st.cfg_rx, st.last_rssi, st.last_snr, nt.net, ll_region_name(nt.region), nt.pair_left_s,
+                    st.other_net);
+    } else if (sscanf(line, "LORA NET %" SCNu32 " %31s %c", &a, region_w, &extra) == 2 && a <= 254) {
+        /* LORA NET <0-254> <EU868|US915>: 0 = the open network (unpaired). */
+        int r = !strcmp(region_w, "EU868") ? LL_REGION_EU868 : !strcmp(region_w, "US915") ? LL_REGION_US915 : -1;
+        if (r < 0) { link_text("ERR region (EU868 or US915)\n"); return true; }
+        lora_link_set_net((uint8_t)a, (uint8_t)r);
+        link_text("OK\n");
+    } else if (sscanf(line, "LORA PAIR %" SCNu32 " %c", &a, &extra) == 1 && a <= 300) {
+        /* LORA PAIR <secs>: take the next base's pairing offer (0 = stop). */
+        lora_link_pair(a);
+        link_text("OK\n");
     } else if (!strcmp(line, "LORA DIAG")) {
         lora_link_diag();
     } else if (!strcmp(line, "LORA PING")) {

@@ -16,7 +16,14 @@ typedef struct {
     int sf;
     unsigned tx, acked, retries, dropped, pending, rx, cfg_rx;
     int last_rssi, last_snr; /* of the last ACK: the uplink as the base saw it */
+    unsigned other_net;      /* frames heard from another network (another set nearby) */
 } lora_stats_t;
+
+typedef struct {
+    uint8_t net;         /* 0 = the open network (not paired) */
+    uint8_t region;      /* LL_REGION_* */
+    unsigned pair_left_s; /* seconds left in a pairing window opened here, 0 = closed */
+} lora_net_t;
 
 /* Never fails the boot: a missing module just leaves `up` at 0. */
 esp_err_t lora_link_init(void);
@@ -26,6 +33,13 @@ void lora_link_stats(lora_stats_t *s);
 void lora_link_diag(void);
 /* Send a STATUS now (rate limited). */
 void lora_link_request_status(void);
+/* Pairing (lap_link.h): the network and region in use, and a pairing window. */
+void lora_link_net(lora_net_t *n);
+/* Move to a network / region now (saved). net 0 = unpair. */
+void lora_link_set_net(uint8_t net, uint8_t region);
+/* Take the next base's pairing offer for `secs` seconds (0 = stop). A gate on the
+ * open network takes one any time. */
+void lora_link_pair(unsigned secs);
 
 #ifdef __cplusplus
 }

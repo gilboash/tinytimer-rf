@@ -50,7 +50,7 @@ For one gate and one base:
 | Qty | Part | Used for | Notes |
 |---:|---|---|---|
 | 1 | **Seeed Studio XIAO ESP32-C5** | gate | The 5 GHz capable one. It has **B** (boot) and **R** (reset) buttons and a USB-C port. |
-| 1 | **Seeed Wio-SX1262 for XIAO** (LoRa module) | gate | The loose module with pin rows (see the photos). 868 MHz / 915 MHz versions exist; the firmware is set to 868.1 MHz. |
+| 1 | **Seeed Wio-SX1262 for XIAO** (LoRa module) | gate | The loose module with pin rows (see the photos). 868 MHz / 915 MHz versions exist; the firmware runs 868.1 MHz (EU) or 915 MHz (US), chosen on the pages. |
 | 1 | **Seeed XIAO ESP32-S3 with Wio-SX1262** (the kit) | base | The kit includes the S3 and its LoRa module as a matched pair. |
 | 2 | **860–930 MHz antenna with U.FL lead** | one per LoRa module | The small flexible Seeed antenna ("A-03") that ships with the modules is what the photos show. |
 | 2 | **1×7 pin headers, 2.54 mm** | stacking the gate's two boards | Two strips for the gate stack (see photos). |
@@ -59,9 +59,9 @@ For one gate and one base:
 | 2 | **Enclosure** (optional) | one for the gate, one for the base | **3D-printable case: [thing:7431467 on Thingiverse](https://www.thingiverse.com/thing:7431467).** The photo below shows the printed cases with the USB-C port open at the bottom and the antenna leaving through the top. Any case works that keeps the antenna outside metal and USB-C reachable. |
 | – | A phone with WiFi | race page | Any modern phone. |
 
-> **Region.** The LoRa link runs on 868.1 MHz (EU SRD band, 1 % duty cycle: the firmware stays well under it).
-> For another region change `LORA_FREQ_MHZ` in `gate/src/gate/lora_link.cpp` and `base/src/main.cpp` (they must
-> match) and check your local rules.
+> **Region.** The LoRa link runs on **EU 868.1 MHz** (SRD band, 1 % duty cycle: the firmware stays well under
+> it) out of the box, or **US 915 MHz** (500 kHz wide). Switch on the pages, see [Region](#region). Check your
+> local rules.
 
 ### Tools
 
@@ -228,6 +228,60 @@ the radio is not talking, see [Troubleshooting](#troubleshooting).
 5. Press **Start** and fly. Each pass is beeped and called out, and appears in the standings and lap table.
 6. If a pilot reads too eagerly or not at all, open the **Base station** page and calibrate (below).
 
+A freshly flashed gate and base talk to each other straight away on the **open network**. That is fine with one
+set at the field. To keep two sets apart, or before you hand a set to someone else, **pair** them (next section).
+
+---
+
+## Pairing a gate and a base
+
+Every board starts on the **open network** (network 0), so a fresh gate and a fresh base work together with
+nothing set up. Pairing gives your set its **own network number**: after that your base only hears your gate,
+and two sets at the same field no longer count each other's laps or overwrite each other's settings. It is
+done from the web pages, and the result is kept in each board's flash.
+
+### Pair a new set (no computer needed)
+
+1. Power the **base** and connect a phone to its WiFi (`tinytimer_breaking`).
+2. Open the **Base station** page (`/base`). The **Pairing** card shows *open network (not paired)*.
+3. Press **Pair a gate**. The base picks a random network number for this set and offers it for 60 seconds.
+4. **Power on the gate** (or leave it on: a gate that has never been paired takes the first offer it hears).
+5. Within a few seconds the card says **Gate 1 joined network N**. The gate's next status packet arrives on the
+   new network and the page shows **Linked**.
+
+Pair **one set at a time**: during those 60 seconds any unpaired gate in range would join.
+
+### Pair a gate that is already paired
+
+A paired gate ignores pairing offers, so another base cannot take it over. To move it to a new base, either:
+
+- **From its old base:** on that base's page press **Unpair**. The gate and that base go back to the open network.
+  Then pair it from the new base as above.
+- **From the gate's own page** (gate on a computer's USB, `server/lapserver.py` running, open
+  `http://localhost:8421/gate`): in the **LoRa** card press **Accept pairing (2 min)**, then **Pair a gate** on the
+  new base. Use this when the old base is lost or broken. **Unpair** on the same card puts just the gate back on
+  the open network.
+
+### Unpair
+
+**Base station page → Pairing → Unpair.** The base tells the gate to move to the open network, waits for it to
+confirm, then moves itself. If the gate is off or out of range the base moves on its own and says so; unpair the
+gate from its own page later (USB), or reflash it.
+
+### Region
+
+The **Region** setting picks the band: **EU 868 MHz** (868.1 MHz, 250 kHz) or **US 915 MHz** (915.0 MHz, 500 kHz).
+Both boards must be on the same region to hear each other, and pairing only works between boards on the same
+region.
+
+- **Both boards already talking:** on the Base station page pick the region and press **Change region**. The gate is
+  moved first over LoRa, then the base follows when the gate confirms.
+- **A fresh board in the US:** boards come up on EU 868. Either set the region on each board's page first (the gate's
+  from its own page over USB), or build with `-DLL_REGION_DEFAULT=1` added to `build_flags` in both
+  `gate/platformio.ini` and `base/platformio.ini` so they come up on US 915.
+
+Firmware from before pairing (LoRa protocol version 1) cannot talk to this one: reflash **both** boards.
+
 ---
 
 ## Using it
@@ -245,7 +299,7 @@ the radio is not talking, see [Troubleshooting](#troubleshooting).
 
 ### Base station page (`/base`)
 
-Link health (RSSI and SNR charts, packet counters), the table of pilots with their channel, enter and exit thresholds
+Link health (RSSI and SNR charts, packet counters), **Pairing** (network, region, pair / unpair), the table of pilots with their channel, enter and exit thresholds
 and a **Gate has** column that says whether the gate agrees with what you set, **calibration** (*Measure noise* with
 the quads off, *Measure peak* with a quad held in the gate, *Fill suggested thresholds*, *Send all*), a **Live levels
 over LoRa** graph, and the passes the base has received.
@@ -255,7 +309,8 @@ over LoRa** graph, and the passes the base has received.
 <img src="docs/images/gate-debug.png" alt="Gate debug page: live signal per pilot" width="100%">
 
 *Live signal per pilot (simulator data in this screenshot), with the selected pilot's enter (dashed) and exit (dotted)
-thresholds, calibration, test passes and the gate's LoRa state.*
+thresholds, calibration, test passes and the gate's LoRa state, including its network, region and an
+**Accept pairing** button.*
 
 ---
 
@@ -294,6 +349,9 @@ retried until confirmed) and shielded for 20 s from a stale report. A gate power
 as it was left, and every phone shows the same thing. Still per phone: round history, callout language and voice,
 beep, screen-awake.
 
+The **LoRa network and region** are kept by each board on its own (the gate in its flash, the base in its flash),
+set by pairing; see [Pairing](#pairing-a-gate-and-a-base).
+
 ---
 
 ## Troubleshooting
@@ -307,6 +365,8 @@ beep, screen-awake.
 | The base page shows **No heartbeat** / **Not connected** | That page is reading the base over USB (computer server); on the base's own hotspot this chip is always connected. |
 | No readings at all | Check the channel plan (the gate defaults to R1–R8), that the quad's VTX is on, and run *Measure noise* / *Measure peak*. |
 | A pilot is counted when another one flies | Cross-talk between seats. The passes table on `/base` has an **Other seat** column that shows which other pilot was strongest at that crossing. Raise that pilot's enter threshold above the leakage, or move a pilot to another channel. |
+| The base never hears the gate after flashing | Both must run this firmware (LoRa protocol 2), be on the same **region**, and be on the same network: a gate paired to another base ignores this one. On `/base` the Pairing card counts packets heard from another network; if that grows, the gate is paired elsewhere. Pair again (see [Pairing](#pairing-a-gate-and-a-base)). |
+| Pairing says "No gate answered" | The gate is off, on the other region, or already paired. Unpair it from its old base, or press **Accept pairing** on its own page over USB, then pair again. |
 | Laps are missing | A pass lost over LoRa is retransmitted until acknowledged; check the link on `/base` (RSSI, SNR, "repeats", "dropped"). |
 | The upload fails or the board will not appear | See [Flashing](#flashing): use a data cable, try another port, and use the BOOT/reset sequence. |
 | Serial terminal shows nothing from the C5 | Its USB port is silent unless the host raises DTR; open it with DTR high. |
@@ -327,7 +387,8 @@ beep, screen-awake.
 | `docs/upstream/` | Widscan58's own notes (RF details, gain, flashing quirks) |
 | `tests/lap_filter_test.c` | host test behind the EMA-filter default |
 
-LoRa radio settings: 868.1 MHz, SF7, BW 250 kHz, CR 4/5, sync word 0x12, 14 dBm. Passes are retransmitted until
+LoRa radio settings: 868.1 MHz / BW 250 kHz (EU) or 915.0 MHz / BW 500 kHz (US), SF7, CR 4/5, sync word 0x12,
+14 dBm. Every frame starts with the network byte (0 = open network); see `common/lap_link.h`. Passes are retransmitted until
 acknowledged (up to 12 tries, 3 per packet) and deduplicated by `(gate, pilot, count, gate time)`.
 
 ## Credits and license

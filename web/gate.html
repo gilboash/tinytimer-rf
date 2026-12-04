@@ -34,7 +34,18 @@
   </section>
 
   <section class="card c6"><h2>Gate node</h2><div class="mono" id="gateInfo">no data</div></section>
-  <section class="card c6"><h2>LoRa</h2><div class="mono" id="loraInfo">no data</div><div class="mono muted" id="statusInfo" style="margin-top:8px"></div></section>
+  <section class="card c6"><h2>LoRa</h2><div class="mono" id="loraInfo">no data</div><div class="mono muted" id="statusInfo" style="margin-top:8px"></div>
+    <h2 style="margin-top:16px">Pairing</h2>
+    <div class="mono ink2" id="gNet">–</div>
+    <div class="row" style="margin-top:8px">
+      <button id="gPair" class="primary">Accept pairing (2 min)</button>
+      <button id="gUnpair">Unpair</button>
+      <label class="field">Region<select id="gRegion"><option value="EU868">EU 868 MHz</option><option value="US915">US 915 MHz</option></select></label>
+      <button id="gRegionBtn" style="align-self:end">Set region</button>
+    </div>
+    <div class="muted" id="gPairMsg" style="margin-top:6px"></div>
+    <div class="help">Needs the gate on USB to this computer. <b>Accept pairing</b> lets this gate join the next base that presses <b>Pair a gate</b> on its Base station page, even if it is paired already. A gate on the open network joins without this. <b>Unpair</b> and <b>Set region</b> change only this gate; the base has to match.</div>
+  </section>
 
   <section class="card c12">
     <h2>Terminal</h2>
@@ -100,6 +111,22 @@ function logLine(m) {
   el.appendChild(d); while (el.childElementCount > 300) el.firstChild.remove();
   if (stick) el.scrollTop = el.scrollHeight;
 }
+function gatePairUi(l) {
+  if (!l || l.net == null) { $('#gNet').textContent = 'no LoRa report from the gate yet'; return; }
+  $('#gNet').textContent = (l.net ? `network ${l.net}` : 'open network (not paired)') + ' · ' + (l.region === 'US915' ? 'US 915 MHz' : 'EU 868 MHz') +
+    (l.pair_s ? ` · accepting pairing for ${l.pair_s} s` : '') + (l.other_net ? ` · ${l.other_net} packets from another set ignored` : '');
+  $('#gPair').textContent = l.pair_s ? 'Stop accepting' : 'Accept pairing (2 min)';
+  $('#gUnpair').disabled = !l.net;
+  if (document.activeElement !== $('#gRegion')) $('#gRegion').value = l.region || 'EU868';
+}
+async function gateLora(line, note) {
+  const r = await post('/api/gate/cmd', { line });
+  $('#gPairMsg').textContent = r.error ? r.error : note;
+  if (!r.error) setTimeout(() => post('/api/gate/cmd', { line: 'LORA?' }), 400);
+}
+$('#gPair').onclick = () => { const l = App.gate.lora || {}; gateLora(`LORA PAIR ${l.pair_s ? 0 : 120}`, l.pair_s ? 'stopped' : 'now press “Pair a gate” on the Base station page'); };
+$('#gUnpair').onclick = () => { const l = App.gate.lora || {}; if (confirm('Put this gate back on the open network?')) gateLora(`LORA NET 0 ${l.region || 'EU868'}`, 'unpaired'); };
+$('#gRegionBtn').onclick = () => { const l = App.gate.lora || {}; gateLora(`LORA NET ${l.net || 0} ${$('#gRegion').value}`, 'region set'); };
 function sendCmd() { const v = $('#cmd').value.trim(); if (!v) return; post('/api/gate/cmd', { line: v }).then(r => { if (r.error) logLine({ src: 'server', t: Date.now() / 1000, line: r.error }); }); $('#cmd').value = ''; }
 $('#send').onclick = sendCmd; $('#cmd').onkeydown = e => { if (e.key === 'Enter') sendCmd(); };
 
@@ -108,6 +135,7 @@ function infoCards() {
   const g = App.gate.gate, l = App.gate.lora, d = App.devices;
   $('#gateInfo').innerHTML = g ? `gate id ${g.id} · min lap ${g.min_lap_ms} ms<br>USB ${esc(d.gate || '–')}<br>` +
     g.pilots.filter(p => p.freq).map(p => `P${p.n} ${p.freq} MHz  enter ${dbShow(p.enter)} ${levelShort()} (code ${p.enter})  exit ${dbShow(p.exit)} (code ${p.exit})  passes ${p.count}`).join('<br>') : 'no data (gate not on USB)';
+  gatePairUi(l);
   $('#loraInfo').innerHTML = l ? (l.up ? `radio up · ${l.freq} MHz SF${l.sf}<br>tx ${l.tx} · acked ${l.acked} · retries ${l.retries} · dropped ${l.dropped} · pending ${l.pending}<br>rx ${l.rx} · cfg received ${l.cfg_rx}<br>last uplink as seen by base: ${l.rssi} dBm / ${l.snr} dB SNR`
     : `<span style="color:var(--bad)">radio NOT up</span> (RadioLib error ${l.err}). Check the Wio-SX1262 module on the XIAO C5 and the pin map in gate/src/gate/board_pins.h.`) : 'no data';
   const st = Object.values(App.status);

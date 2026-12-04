@@ -17,8 +17,31 @@
 #pragma once
 #include <stdint.h>
 
-#define LL_VERSION       1
+#define LL_VERSION       2   /* 2: every frame starts with the network byte (see Pairing) */
 #define LL_MAX_PILOTS    8
+
+/* Pairing. Every LoRa frame is one network byte followed by one of the packets below, and a
+ * board drops frames from any other network, so two sets at one field don't hear each other.
+ * Network 0 is the open network every board starts on: a fresh gate and a fresh base work
+ * together with nothing set up. Pressing Pair on a base gives it a random network (1..254,
+ * kept) and it offers that network on network 0 for a while; a gate that is still on network 0,
+ * or whose own page opened a pairing window, takes the first offer, answers on network 0 and
+ * moves. A base moves its gates to another network or region with a NET packet on the current
+ * network, ACKed like CFG; the gate moves once its ACK is out, the base when it hears it.
+ *
+ * The region picks the frequency and bandwidth: EU 868.1 MHz / 250 kHz (SRD band, 1 % duty
+ * cycle), US 915.0 MHz / 500 kHz (a 500 kHz LoRa signal counts as wideband digital under FCC
+ * 15.247). Pairing only works between boards on the same region. */
+#define LL_NET_OPEN      0
+#define LL_REGION_EU868  0
+#define LL_REGION_US915  1
+#define LL_REGIONS       2
+#ifndef LL_REGION_DEFAULT
+#define LL_REGION_DEFAULT LL_REGION_EU868 /* -DLL_REGION_DEFAULT=1 for a US build */
+#endif
+static inline float ll_region_mhz(uint8_t r) { return r == LL_REGION_US915 ? 915.0f : 868.1f; }
+static inline float ll_region_bw_khz(uint8_t r) { return r == LL_REGION_US915 ? 500.0f : 250.0f; }
+static inline const char *ll_region_name(uint8_t r) { return r == LL_REGION_US915 ? "US915" : "EU868"; }
 
 #define LL_MAGIC_PASS    'L' /* gate -> base: one or more pilot passes   */
 #define LL_MAGIC_ACK     'K' /* base -> gate: acknowledges a PASS        */
@@ -32,6 +55,9 @@
 #define LL_MAGIC_SET     'T' /* base -> gate: set the race options (ACKed like CFG) */
 #define LL_MAGIC_SYNCREQ 'Q' /* base -> gate: send me your names and race options  */
 #define LL_MAGIC_SYNC    'Y' /* gate -> base: names and race options             */
+#define LL_MAGIC_PAIR    'P' /* base -> gates, on network 0: join my network       */
+#define LL_MAGIC_PAIRACK 'A' /* gate -> base, on network 0: joined                 */
+#define LL_MAGIC_NET     'W' /* base -> gate: move to this network / region (ACKed like CFG) */
 
 #define LL_PASSES_PER_PACKET 3
 
@@ -185,6 +211,31 @@ typedef struct {
     char     name[LL_MAX_PILOTS][LL_NAME_LEN];
 } ll_sync_pkt_t;
 
+typedef struct {
+    uint8_t  magic;     /* LL_MAGIC_PAIR */
+    uint8_t  version;
+    uint8_t  net;       /* the network to join, 1..254 */
+    uint8_t  region;    /* the region the base is on (the gate hears it, so it is already on it) */
+    uint16_t tag;       /* random per pairing session: a repeated offer is answered, not re-applied */
+} ll_pair_pkt_t;
+
+typedef struct {
+    uint8_t  magic;     /* LL_MAGIC_PAIRACK */
+    uint8_t  version;
+    uint8_t  gate_id;
+    uint8_t  net;       /* the network joined */
+    uint16_t tag;       /* the offer's tag */
+} ll_pairack_pkt_t;
+
+typedef struct {
+    uint8_t  magic;     /* LL_MAGIC_NET */
+    uint8_t  version;
+    uint8_t  gate_id;   /* 0xFF = every gate */
+    uint16_t seq;
+    uint8_t  net;       /* 0 = back to the open network */
+    uint8_t  region;
+} ll_net_pkt_t;
+
 #pragma pack(pop)
 
 #define LL_CAL_NOISE 0
@@ -205,3 +256,6 @@ _Static_assert(sizeof(ll_name_pkt_t) == 18, "ll_name_pkt_t layout");
 _Static_assert(sizeof(ll_set_pkt_t) == 10, "ll_set_pkt_t layout");
 _Static_assert(sizeof(ll_syncreq_pkt_t) == 5, "ll_syncreq_pkt_t layout");
 _Static_assert(sizeof(ll_sync_pkt_t) == 107, "ll_sync_pkt_t layout");
+_Static_assert(sizeof(ll_pair_pkt_t) == 6, "ll_pair_pkt_t layout");
+_Static_assert(sizeof(ll_pairack_pkt_t) == 6, "ll_pairack_pkt_t layout");
+_Static_assert(sizeof(ll_net_pkt_t) == 7, "ll_net_pkt_t layout");

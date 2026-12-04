@@ -13,6 +13,18 @@
     <div class="row" style="margin-top:14px;gap:28px" id="tiles"></div>
   </section>
 
+  <section class="card c12">
+    <div class="row" style="justify-content:space-between"><h2 style="margin:0">Pairing</h2><span class="mono ink2" id="netBadge"></span></div>
+    <div class="row" style="margin-top:10px">
+      <button id="pairBtn" class="primary">Pair a gate</button>
+      <button id="unpairBtn">Unpair</button>
+      <label class="field">Region<select id="regionSel"><option value="EU868">EU 868 MHz</option><option value="US915">US 915 MHz</option></select></label>
+      <button id="regionBtn" style="align-self:end">Change region</button>
+    </div>
+    <div class="muted" id="pairMsg" style="margin-top:8px"></div>
+    <div class="help"><b>Pair a gate:</b> press, then power on the gate (a gate that has never been paired joins by itself), or press <b>Accept pairing</b> on the gate's own page. Pair one set at a time. After pairing, this base and its gate only hear each other, so two sets can race at the same field. <b>Unpair</b> moves the gate and the base back to the open network. <b>Change region</b> moves both to the other band; the gate is moved first over LoRa, then the base follows when the gate confirms.</div>
+  </section>
+
   <section class="card c6">
     <div class="row" style="justify-content:space-between"><h2 style="margin:0">Signal strength at the base (dBm)</h2>
       <label class="check">Window <select id="win"><option value="120">2 min</option><option value="600" selected>10 min</option><option value="3600">1 h</option></select></label></div>
@@ -89,7 +101,36 @@ function render() {
     tile(b.status_pkts, 'status packets') + tile(b.bad, 'bad CRC', b.bad ? 'var(--bad)' : '') +
     tile(b.cfg_tx, 'config confirmed') + (b.cfg_tx_fail ? tile(b.cfg_tx_fail, 'config not confirmed', 'var(--bad)') : '') + (b.errors && b.errors.length ? tile(b.errors.length, 'radio errors', 'var(--bad)') : '');
   gateHeard();
+  pairUi();
 }
+
+// ----- pairing -----
+function pairUi() {
+  const b = App.base || {};
+  if (b.net == null) { $('#netBadge').textContent = ''; $('#pairMsg').textContent = 'The base has not reported its network yet.'; return; }
+  $('#netBadge').textContent = (b.net ? `network ${b.net}` : 'open network (not paired)') + ' · ' + (b.region === 'US915' ? 'US 915 MHz' : 'EU 868 MHz');
+  $('#pairBtn').textContent = b.pair_s ? `Stop pairing (${b.pair_s} s)` : 'Pair a gate';
+  $('#pairBtn').className = b.pair_s ? 'danger' : 'primary';
+  $('#unpairBtn').disabled = !b.net || b.moving;
+  $('#regionBtn').disabled = b.moving;
+  if (document.activeElement !== $('#regionSel')) $('#regionSel').value = b.region || 'EU868';
+  let msg = '';
+  if (b.moving) msg = 'Moving the gate… the base follows when the gate confirms (up to ~10 s).';
+  else if (b.pair_s) msg = 'Waiting for a gate: power on a new gate now, or press “Accept pairing” on the gate’s page.';
+  else if (b.paired_gate > 0) msg = `Gate ${b.paired_gate} joined network ${b.net}.`;
+  else if (b.paired_gate === 0) msg = 'No gate answered. Check that the gate is powered, on the same region, and not paired to another base (unpair it from that base, or from its own page over USB).';
+  else if (b.moved === true) msg = 'The gate confirmed and both moved.';
+  else if (b.moved === false) msg = 'No gate confirmed, so only the base moved. A gate left behind needs pairing again (from its own page over USB if it is paired).';
+  if (b.other_net) msg += (msg ? ' ' : '') + `Heard ${b.other_net} packets from another set nearby (ignored).`;
+  $('#pairMsg').textContent = msg;
+}
+$('#pairBtn').onclick = () => post('/api/lora/pair', { secs: (App.base || {}).pair_s ? 0 : 60 });
+$('#unpairBtn').onclick = () => { if (confirm('Move the gate and this base back to the open network?')) post('/api/lora/net', { net: 0 }); };
+$('#regionBtn').onclick = () => {
+  const r = $('#regionSel').value;
+  if (r === (App.base || {}).region) return;
+  if (confirm(`Move the gate and this base to ${r === 'US915' ? 'US 915 MHz' : 'EU 868 MHz'}? Use the band allowed where you fly.`)) post('/api/lora/net', { region: r });
+};
 let gateText = '';
 function gateHeard() {
   const st = Object.values(App.status || {})[0];

@@ -7,6 +7,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "nvs.h"
 #include "board_pins.h"
 extern "C" {
 #include "gate.h"
@@ -14,13 +15,7 @@ extern "C" {
 }
 #include "lora_link.h"
 
-/* ---- RF profile (868 MHz SRD, EU limits as the power-meter project) ---- */
-#ifndef LORA_FREQ_MHZ
-#define LORA_FREQ_MHZ 868.1f
-#endif
-#ifndef LORA_BW
-#define LORA_BW 250.0f
-#endif
+/* ---- RF profile: frequency and bandwidth come from the region (lap_link.h) ---- */
 #ifndef LORA_SF
 #define LORA_SF 7
 #endif
@@ -38,6 +33,8 @@ extern "C" {
 #define RETRY_STEP_MS 150
 #define MAX_ATTEMPTS 12
 #define PENDING_MAX 24
+#define NVS_NAMESPACE "lora"
+#define NVS_KEY_NET "net"
 
 /* ---- RadioLib HAL on the IDF SPI driver. No interrupts: attachInterrupt from
  * a task overflows the ipc1 stack, and polling DIO1 is equivalent here. ---- */
@@ -135,6 +132,15 @@ static uint32_t live_until_ms, last_live_ms;  // live level streaming window (0 
 static uint16_t live_seq;
 static volatile bool sync_pending;
 static uint16_t sync_seq;
+/* Pairing (lap_link.h). The task owns the radio: other tasks only set requests. */
+static uint8_t net_id = LL_NET_OPEN, region = LL_REGION_DEFAULT;
+static volatile uint32_t pair_until_ms;  /* pairing window opened from USB (0 = closed) */
+static bool joined;                      /* joined a base in this window: answer repeats of its offer */
+static uint16_t joined_tag;
+static volatile bool pairack_pending;
+static uint16_t pairack_tag;
+static volatile bool move_pending;       /* move to move_net / move_region once the ACK is out */
+static uint8_t move_net, move_region;
 static portMUX_TYPE smux = portMUX_INITIALIZER_UNLOCKED;
 
 static uint32_t now_ms() { return (uint32_t)(esp_timer_get_time() / 1000); }
@@ -161,16 +167,62 @@ static int16_t start_rx() {
     return r;
 }
 
-static void transmit(const void *buf, size_t len) {
+/* Every frame goes out as the network byte followed by the packet. */
+static void transmit_on(uint8_t net, const void *buf, size_t len) {
+    uint8_t f[1 + sizeof(ll_sync_pkt_t)];
+    if (len > sizeof(f) - 1) return;
+    f[0] = net;
+    memcpy(f + 1, buf, len);
     /* See start_rx(): clear any stale status before the first command. */
     radio->standby();
-    int16_t r = radio->transmit((const uint8_t *)buf, len);
+    int16_t r = radio->transmit(f, len + 1);
     st.tx++;
     if (r != RADIOLIB_ERR_NONE) st.err = r;
     int16_t r2 = start_rx();
     if (r != RADIOLIB_ERR_NONE || r2 != RADIOLIB_ERR_NONE)
         link_printf("LORADBG tx=%d startRx=%d busy=%d dio1=%d\n", r, r2, gpio_get_level((gpio_num_t)LORA_BUSY),
                     gpio_get_level((gpio_num_t)LORA_DIO1));
+}
+
+static void transmit(const void *buf, size_t len) { transmit_on(net_id, buf, len); }
+
+static void load_net() {
+    nvs_handle_t h;
+    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &h) != ESP_OK) return;
+    uint8_t v[2];
+    size_t len = sizeof(v);
+    if (nvs_get_blob(h, NVS_KEY_NET, v, &len) == ESP_OK && len == sizeof(v) && v[0] != 0xFF && v[1] < LL_REGIONS) {
+        net_id = v[0];
+        region = v[1];
+    }
+    nvs_close(h);
+}
+
+static void save_net() {
+    nvs_handle_t h;
+    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h) != ESP_OK) return;
+    uint8_t v[2] = {net_id, region};
+    if (nvs_set_blob(h, NVS_KEY_NET, v, sizeof(v)) == ESP_OK) nvs_commit(h);
+    nvs_close(h);
+}
+
+/* Task only. Retunes when the region changes; the receiver is restarted either way. */
+static void apply_net(uint8_t net, uint8_t reg) {
+    if (reg >= LL_REGIONS) reg = region;
+    bool retune = reg != region;
+    if (net == LL_NET_OPEN) joined = false;  /* back on the open network: the next offer is taken */
+    net_id = net;
+    region = reg;
+    st.freq_mhz = ll_region_mhz(region);
+    if (retune) {
+        radio->standby();
+        radio->setFrequency(ll_region_mhz(region));
+        radio->setBandwidth(ll_region_bw_khz(region));
+    }
+    save_net();
+    start_rx();
+    link_printf("NET {\"net\":%u,\"region\":\"%s\"}\n", net_id, ll_region_name(region));
+    status_now = true;
 }
 
 static void send_pass_packet(uint32_t now) {
@@ -215,6 +267,29 @@ static void send_status() {
     transmit(&s, sizeof(s));
 }
 
+/* An offer to join a base's network: taken while this gate is on the open network or its
+ * pairing window is open, then only repeats of the same offer (our PAIRACK may be lost). */
+static void handle_pair(const uint8_t *buf, size_t len) {
+    if (buf[0] != LL_MAGIC_PAIR || len != sizeof(ll_pair_pkt_t) || buf[1] != LL_VERSION) return;
+    ll_pair_pkt_t q;
+    memcpy(&q, buf, sizeof(q));
+    if (q.net == LL_NET_OPEN || q.net == 0xFF) return;
+    bool window = pair_until_ms && (int32_t)(now_ms() - pair_until_ms) < 0;
+    if (joined && q.tag == joined_tag) {
+        pairack_tag = q.tag;
+        pairack_pending = true;
+        return;
+    }
+    if (joined || !(window || net_id == LL_NET_OPEN)) return;
+    joined = true;
+    joined_tag = q.tag;
+    pairack_tag = q.tag;
+    pairack_pending = true;
+    move_net = q.net;
+    move_region = q.region;
+    move_pending = true;
+}
+
 static void handle_rx() {
     uint8_t buf[64];
     size_t len = radio->getPacketLength();
@@ -223,7 +298,19 @@ static void handle_rx() {
         return;
     }
     int16_t r = radio->readData(buf, len);
-    if (r == RADIOLIB_ERR_NONE) {
+    if (r == RADIOLIB_ERR_NONE && len >= 3) {
+        uint8_t net = buf[0];
+        memmove(buf, buf + 1, --len);
+        if (net == LL_NET_OPEN && buf[0] == LL_MAGIC_PAIR) {
+            handle_pair(buf, len);
+            start_rx();
+            return;
+        }
+        if (net != net_id) {  /* another set's traffic */
+            st.other_net++;
+            start_rx();
+            return;
+        }
         st.rx++;
         if (buf[0] == LL_MAGIC_ACK && len == sizeof(ll_ack_pkt_t) && buf[1] == LL_VERSION) {
             ll_ack_pkt_t a;
@@ -290,6 +377,16 @@ static void handle_rx() {
             if (q.gate_id == gate_id() || q.gate_id == 0xFF) {
                 uint8_t secs = q.secs > 60 ? 60 : q.secs;  // a few % of the duty-cycle budget: keep it short
                 live_until_ms = secs ? (now_ms() + secs * 1000u) | 1 : 0;
+            }
+        } else if (buf[0] == LL_MAGIC_NET && len == sizeof(ll_net_pkt_t) && buf[1] == LL_VERSION) {
+            ll_net_pkt_t q;
+            memcpy(&q, buf, sizeof(q));
+            if ((q.gate_id == gate_id() || q.gate_id == 0xFF) && q.net != 0xFF && q.region < LL_REGIONS) {
+                cfg_ack_seq = q.seq;  /* the ACK goes out on the current network, then we move */
+                cfg_ack_pending = true;
+                move_net = q.net;
+                move_region = q.region;
+                move_pending = true;
             }
         } else if (buf[0] == LL_MAGIC_CAL && len == sizeof(ll_cal_req_t) && buf[1] == LL_VERSION) {
             ll_cal_req_t q;
@@ -391,6 +488,19 @@ static void lora_task(void *) {
             cfg_ack_pending = false;
             send_cfg_ack();
         }
+        if (pairack_pending) {
+            pairack_pending = false;
+            ll_pairack_pkt_t a = {LL_MAGIC_PAIRACK, LL_VERSION, gate_id(), move_pending ? move_net : net_id, pairack_tag};
+            transmit_on(LL_NET_OPEN, &a, sizeof(a));
+        }
+        if (move_pending) {
+            move_pending = false;
+            apply_net(move_net, move_region);
+        }
+        if (pair_until_ms && (int32_t)(now - pair_until_ms) >= 0) {
+            pair_until_ms = 0;
+            joined = false;
+        }
         if (sync_pending) {
             sync_pending = false;
             send_sync();
@@ -421,7 +531,8 @@ static void lora_task(void *) {
 }
 
 extern "C" esp_err_t lora_link_init(void) {
-    st.freq_mhz = LORA_FREQ_MHZ;
+    load_net();
+    st.freq_mhz = ll_region_mhz(region);
     st.sf = LORA_SF;
     /* Heap, not statics: the C5's static RAM below the RF capture bank is nearly full. */
     pend = (pend_t *)calloc(PENDING_MAX, sizeof(pend_t));
@@ -430,7 +541,7 @@ extern "C" esp_err_t lora_link_init(void) {
     Module *mod = new Module(hal, LORA_CS, LORA_DIO1, LORA_RST, LORA_BUSY);
     radio = new SX1262(mod);
     if (!pend || !inq) return ESP_ERR_NO_MEM;
-    int16_t r = radio->begin(LORA_FREQ_MHZ, LORA_BW, LORA_SF, LORA_CR, LORA_SYNC_WORD, LORA_TX_DBM, LORA_PREAMBLE,
+    int16_t r = radio->begin(ll_region_mhz(region), ll_region_bw_khz(region), LORA_SF, LORA_CR, LORA_SYNC_WORD, LORA_TX_DBM, LORA_PREAMBLE,
                              LORA_TCXO_V, false);
     if (r == RADIOLIB_ERR_NONE) r = radio->setDio2AsRfSwitch(true);
     if (r == RADIOLIB_ERR_NONE) {
@@ -497,3 +608,28 @@ extern "C" void lora_link_queue_pass(const gate_pass_t *p) {
 extern "C" void lora_link_stats(lora_stats_t *s) { *s = st; }
 
 extern "C" void lora_link_request_status(void) { status_now = true; }
+
+extern "C" void lora_link_net(lora_net_t *n) {
+    n->net = net_id;
+    n->region = region;
+    uint32_t u = pair_until_ms, now = now_ms();
+    n->pair_left_s = u && (int32_t)(u - now) > 0 ? (u - now + 999) / 1000 : 0;
+}
+
+extern "C" void lora_link_set_net(uint8_t net, uint8_t reg) {
+    if (net == 0xFF || reg >= LL_REGIONS) return;
+    if (!st.up) {  /* no radio: just remember it for the next boot */
+        net_id = net;
+        region = reg;
+        save_net();
+        return;
+    }
+    move_net = net;
+    move_region = reg;
+    move_pending = true;
+}
+
+extern "C" void lora_link_pair(unsigned secs) {
+    joined = false;
+    pair_until_ms = secs ? (now_ms() + (secs > 300 ? 300 : secs) * 1000u) | 1 : 0;
+}

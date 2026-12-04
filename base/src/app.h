@@ -32,6 +32,11 @@ void app_rx_live(uint8_t gate, const uint8_t level[LL_MAX_PILOTS], const uint8_t
 void app_rx_cal(uint8_t gate, uint8_t kind, const uint8_t lo[LL_MAX_PILOTS], const uint8_t avg[LL_MAX_PILOTS],
                 const uint8_t hi[LL_MAX_PILOTS]);
 void app_cfg_tx_result(bool ok);
+// Pairing (lap_link.h): the network in use, a pairing window's seconds left, frames heard from
+// other networks; a gate that joined (gate 0 = the window ran out); whether a gate confirmed a move.
+void app_net(uint8_t net, uint8_t region, unsigned pair_left_s, uint32_t other_net);
+void app_paired(uint8_t gate, uint8_t net);
+void app_net_moved(bool confirmed);
 // A line of base chatter for the terminal on the base page.
 void app_term(const char *src, const char *line);
 
@@ -42,6 +47,8 @@ void radio_request_sync(uint8_t gate);
 void radio_send_live(uint8_t gate, uint8_t secs);
 void radio_send_cal(uint8_t gate, uint8_t kind, uint8_t secs);
 void radio_send_cfg(uint8_t gate, uint8_t pilot, uint16_t freq, uint8_t enter, uint8_t exit_, bool save);
+void radio_pair(unsigned secs);
+void radio_move_net(uint8_t net, uint8_t region);
 
 // Called from web handlers (any task). Both take the engine lock.
 String app_snapshot();

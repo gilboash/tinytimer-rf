@@ -91,7 +91,16 @@ static struct {
     double last_hb = 0, last_rx = 0;
     uint32_t pass_pkts = 0, status_pkts = 0, passes_new = 0, passes_dup = 0, bad = 0, cfg_tx = 0, cfg_tx_fail = 0;
     int last_error = 0;
+    // pairing
+    uint8_t net = LL_NET_OPEN, region = LL_REGION_DEFAULT;
+    unsigned pair_s = 0;
+    uint32_t other_net = 0;
+    int paired_gate = -1;      // -1 nothing yet, 0 the last window ran out, else the gate that joined
+    int moved = -1;            // -1 nothing yet, 1 the gate confirmed the last move, 0 it did not
+    bool moving = false;
 } base;
+struct NetReq { bool pair; unsigned secs; uint8_t net, region; };
+static std::vector<NetReq> net_q;
 
 struct CfgReq { uint8_t gate, pilot; uint16_t freq; uint8_t enter, exit; bool save; };
 static std::vector<CfgReq> cfg_q;
@@ -291,6 +300,13 @@ static void base_to_json(JsonObject o) {
     } else {
         o["hello"] = nullptr;
     }
+    o["net"] = base.net;
+    o["region"] = ll_region_name(base.region);
+    o["pair_s"] = base.pair_s;
+    o["other_net"] = base.other_net;
+    if (base.paired_gate >= 0) o["paired_gate"] = base.paired_gate; else o["paired_gate"] = nullptr;
+    if (base.moved >= 0) o["moved"] = base.moved == 1; else o["moved"] = nullptr;
+    o["moving"] = base.moving;
     o["last_hb"] = base.last_hb;
     if (base.last_rx > 0) o["last_rx"] = base.last_rx; else o["last_rx"] = nullptr;
     o["hb_ms"] = millis();
@@ -500,6 +516,34 @@ void app_hello(float freq, float bw, int sf) {
     base.bw = bw;
     base.sf = sf;
     base.hello = true;
+}
+
+void app_net(uint8_t net, uint8_t region, unsigned pair_left_s, uint32_t other_net) {
+    Lock l;
+    if (net != base.net || region != base.region) gstat.seen = false;  // a gate on the old network is gone
+    base.net = net;
+    base.region = region;
+    base.pair_s = pair_left_s;
+    base.other_net = other_net;
+    publish_base();
+}
+
+void app_paired(uint8_t gate, uint8_t net) {
+    Lock l;
+    base.paired_gate = gate;
+    char b[64];
+    if (gate) snprintf(b, sizeof(b), "paired: gate %u joined network %u", gate, net);
+    else snprintf(b, sizeof(b), "pairing ended, no gate answered");
+    app_term("base", b);
+    publish_base();
+}
+
+void app_net_moved(bool confirmed) {
+    Lock l;
+    base.moved = confirmed ? 1 : 0;
+    base.moving = false;
+    app_term("base", confirmed ? "the gate moved to the new network" : "no gate confirmed the move; the base moved on its own");
+    publish_base();
 }
 
 void app_radio_error(int code) {
@@ -721,6 +765,14 @@ void app_loop() {
     }
     if (have_live) radio_send_live(lreq.gate, lreq.secs);
     if (have_cal) radio_send_cal(creq.gate, creq.kind, creq.secs);
+    NetReq netr;
+    bool have_net = false;
+    {
+        Lock l;
+        if (!net_q.empty()) { netr = net_q.front(); net_q.erase(net_q.begin()); have_net = true; }
+    }
+    if (have_net && netr.pair) radio_pair(netr.secs);
+    else if (have_net) radio_move_net(netr.net, netr.region);
     if (have) radio_send_cfg(req.gate, req.pilot, req.freq, req.enter, req.exit, req.save);  // outside the lock: slow
 }
 
@@ -838,6 +890,24 @@ int app_post(const String &path, JsonDocument &body, String &resp) {
             if (cfg_q.size() < 16)
                 cfg_q.push_back({gate_id(), (uint8_t)n, (uint16_t)(pilots[n - 1].enabled ? pilots[n - 1].freq : 0),
                                  pilots[n - 1].enter, pilots[n - 1].exit, true});
+    } else if (path == "/api/lora/pair") {
+        // {secs: 60} offers this base's network to unpaired gates; {secs: 0} stops
+        int secs = constrain(body["secs"] | 60, 0, 300);
+        base.paired_gate = -1;
+        if (net_q.size() < 4) net_q.push_back({true, (unsigned)secs, 0, 0});
+        app_term("tx:base", secs ? "pairing: offering this network to gates" : "pairing stopped");
+    } else if (path == "/api/lora/net") {
+        // {net: 0} unpairs (back to the open network); {region: "US915"} changes region; the gate
+        // is moved first over LoRa, then this base
+        int net = body["net"].isNull() ? base.net : body["net"].as<int>();
+        String rs = body["region"] | ll_region_name(base.region);
+        int reg = rs == "US915" ? LL_REGION_US915 : rs == "EU868" ? LL_REGION_EU868 : -1;
+        if (net < 0 || net > 254 || reg < 0) { resp = "{\"error\":\"net 0-254, region EU868 or US915\"}"; return 400; }
+        base.moved = -1;
+        base.moving = true;
+        if (net_q.size() < 4) net_q.push_back({false, 0, (uint8_t)net, (uint8_t)reg});
+        app_term("tx:base", net == 0 ? "unpair: moving the gate and base to the open network" : "moving the gate and base");
+        publish_base();
     } else if (path == "/api/sim/pass") {
         int n = body["pilot"] | 1;
         if (n < 1 || n > 8) { resp = "{\"error\":\"pilot 1-8\"}"; return 400; }

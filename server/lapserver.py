@@ -118,7 +118,10 @@ class App:
         self.gate_state = {"levels": None, "info": None, "gate": None, "lora": None}
         self.base_state = {"hello": None, "last_status": None, "last_hb": None, "last_rx": None, "hb_ms": None,
                            "pass_pkts": 0, "status_pkts": 0, "passes_new": 0, "passes_dup": 0, "bad": 0,
-                           "cfg_tx": 0, "cfg_tx_fail": 0, "errors": []}
+                           "cfg_tx": 0, "cfg_tx_fail": 0, "errors": [],
+                           # pairing, as the base reports it (hello / net / paired / moved)
+                           "net": None, "region": None, "pair_s": 0, "other_net": 0, "paired_gate": None,
+                           "moved": None, "moving": False}
         self.link = []  # [t, rssi, snr, kind] per packet the base heard
         self.cal = {}   # "noise"/"peak" -> last calibration the gate sent over LoRa
         self.edit_t = {}      # (kind, n) -> time of the last local edit, see adopt()
@@ -314,6 +317,16 @@ class App:
         self.term("base", line)
         if ev == "hello":
             bs["hello"] = d
+            for k in ("net", "region", "pair_s", "other_net"):
+                if k in d:
+                    bs[k] = d[k]
+        elif ev == "net":
+            bs["net"], bs["region"] = d.get("net"), d.get("region")
+            self.send_dev("base", "INFO")  # the pairing countdown and counters come with the hello
+        elif ev == "paired":
+            bs["paired_gate"], bs["pair_s"] = d.get("gate"), 0
+        elif ev == "moved":
+            bs["moved"], bs["moving"] = bool(d.get("ok")), False
         elif ev == "pass":
             bs["pass_pkts"] += 1
             bs["last_rx"] = now
@@ -646,7 +659,7 @@ def simulator(app):
         app.hub.publish({"type": "levels", "d": d})
         if now - t_stream > 3:
             t_stream = now
-            app.gate_state["lora"] = {"up": 1, "err": 0, "freq": 868.1, "sf": 7, "tx": 0, "acked": 0, "retries": 0,
+            app.gate_state["lora"] = {"up": 1, "err": 0, "freq": 868.1, "sf": 7, "net": 0, "region": "EU868", "pair_s": 0, "other_net": 0, "tx": 0, "acked": 0, "retries": 0,
                                       "dropped": 0, "pending": 0, "rx": 0, "cfg_rx": 0, "rssi": -78, "snr": 8}
             app.hub.publish({"type": "lora", "d": app.gate_state["lora"]})
             app.gate_state["gate"]["pilots"] = [
@@ -776,6 +789,21 @@ def make_handler(app):
             elif path == "/api/gate/live":
                 if not app.send_dev("base", f"LIVE {max(0, min(60, int(body.get('secs', 60))))}"):
                     return self._send(409, {"error": "no base on USB (live levels come over LoRa)"})
+            elif path == "/api/lora/pair":
+                secs = max(0, min(300, int(body.get("secs", 60))))
+                app.base_state["paired_gate"] = None
+                if not app.send_dev("base", f"PAIR {secs}"):
+                    return self._send(409, {"error": "no base on USB"})
+            elif path == "/api/lora/net":
+                bs = app.base_state
+                net = int(body["net"]) if body.get("net") is not None else (bs.get("net") or 0)
+                region = body.get("region") or bs.get("region") or "EU868"
+                if not (0 <= net <= 254) or region not in ("EU868", "US915"):
+                    return self._send(400, {"error": "net 0-254, region EU868 or US915"})
+                if not app.send_dev("base", f"NET {net} {region}"):
+                    return self._send(409, {"error": "no base on USB"})
+                bs["moved"], bs["moving"] = None, True
+                app.hub.publish({"type": "base", "d": app.base_view()})
             elif path == "/api/gate/save":
                 app.send_dev("gate", "GATE SAVE")
             elif path == "/api/sim/pass":

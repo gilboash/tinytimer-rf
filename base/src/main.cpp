@@ -13,9 +13,12 @@
 //        NAME <pilot> <text>   SET <laps> <holeshot 0|1> <countdown> <min_lap_ms>   SYNC
 //        LIVE <secs>                  (0 = stop; live levels come back as {"ev":"live",...})
 //        CAL <noise|peak> [secs]      (result comes back as {"ev":"cal",...})
+//        PAIR <secs>                  (0 = stop; offer this base's network to unpaired gates)
+//        NET <0-254> <EU868|US915>    (move this base and its gates; 0 = the open network)
 //        INFO
 #include <Arduino.h>
 #include <SPI.h>
+#include <Preferences.h>
 #include <RadioLib.h>
 #include "lap_link.h"
 #include "app.h"
@@ -32,9 +35,8 @@
 #define LORA_RXEN  38
 #define USER_LED   21  // active low
 
-// Must match the gate (gate/src/gate/lora_link.cpp).
-#define LORA_FREQ_MHZ 868.1f
-#define LORA_BW       250.0f
+// Must match the gate (gate/src/gate/lora_link.cpp). Frequency and bandwidth come from the
+// region (lap_link.h), kept in flash with the network.
 #define LORA_SF       7
 #define LORA_CR       5
 #define LORA_SYNC     0x12
@@ -45,6 +47,31 @@ static SPISettings loraSpiSettings(2000000, MSBFIRST, SPI_MODE0);
 static SX1262 radio = new Module(LORA_CS, LORA_DIO1, LORA_RST, LORA_BUSY, loraSpi, loraSpiSettings);
 
 static uint16_t cfgSeq = 0;
+static Preferences netPrefs;
+static uint8_t netId = LL_NET_OPEN, region = LL_REGION_DEFAULT;
+static uint32_t pairUntil = 0, pairNext = 0;  // pairing offers go out while millis() < pairUntil
+static uint16_t pairTag = 0;
+static uint32_t otherNet = 0;  // frames heard from another network (another set nearby)
+static bool radioUp = false;
+
+// Every frame is the network byte followed by the packet (lap_link.h, Pairing).
+static int16_t txOn(uint8_t net, const void *pkt, size_t len) {
+    uint8_t f[1 + sizeof(ll_sync_pkt_t)];
+    if (len > sizeof(f) - 1) return RADIOLIB_ERR_PACKET_TOO_LONG;
+    f[0] = net;
+    memcpy(f + 1, pkt, len);
+    return radio.transmit(f, len + 1);
+}
+static int16_t tx(const void *pkt, size_t len) { return txOn(netId, pkt, len); }
+
+static unsigned pairLeft() {
+    int32_t left = (int32_t)(pairUntil - millis());
+    return pairUntil && left > 0 ? (left + 999) / 1000 : 0;
+}
+
+static void reportNet() {
+    app_net(netId, region, pairLeft(), otherNet);
+}
 static uint32_t lastHb = 0;
 static uint32_t ledOffAt = 0;
 
@@ -69,7 +96,7 @@ static void sendAck(uint8_t gate, uint16_t seq, float rssi, float snr) {
     a.rssi_dbm = (int16_t)rssi;
     a.snr_db = (int8_t)snr;
     delay(12);  // the gate needs a moment to switch from TX to RX
-    radio.transmit((uint8_t *)&a, sizeof(a));
+    tx(&a, sizeof(a));
     radio.startReceive();
 }
 
@@ -126,7 +153,28 @@ static void pollRadio() {
     }
     int16_t st = radio.readData(buf, len);
     float rssi = radio.getRSSI(), snr = radio.getSNR();
-    if (st == RADIOLIB_ERR_NONE && buf[1] == LL_VERSION) {
+    if (st == RADIOLIB_ERR_NONE && len >= 3) {
+        uint8_t net = buf[0];
+        memmove(buf, buf + 1, --len);
+        if (net == LL_NET_OPEN && buf[0] == LL_MAGIC_PAIRACK && len == sizeof(ll_pairack_pkt_t) && buf[1] == LL_VERSION) {
+            ll_pairack_pkt_t a;
+            memcpy(&a, buf, sizeof(a));
+            if (pairLeft() && a.tag == pairTag && a.net == netId) {
+                pairUntil = 0;
+                Serial.printf("{\"ev\":\"paired\",\"gate\":%u,\"net\":%u}\n", a.gate_id, a.net);
+                app_paired(a.gate_id, a.net);
+                reportNet();
+            }
+            radio.startReceive();
+            return;
+        }
+        if (net != netId) {
+            otherNet++;
+            radio.startReceive();
+            return;
+        }
+    }
+    if (st == RADIOLIB_ERR_NONE && len >= 2 && buf[1] == LL_VERSION) {
         blink();
         if (buf[0] == LL_MAGIC_PASS) onPass(buf, len, rxMs, rssi, snr);
         else if (buf[0] == LL_MAGIC_STATUS) onStatus(buf, len, rxMs, rssi, snr);
@@ -193,8 +241,37 @@ static uint32_t lastTx = 0;
 static struct { bool used; ll_cal_req_t req; uint8_t tries; uint32_t next; } pcal;
 static struct { bool used; ll_live_req_t req; uint8_t tries; uint32_t next; } plive;
 static struct { bool used; ll_syncreq_pkt_t req; uint32_t next; } psync;
+static struct { bool used; ll_net_pkt_t req; uint8_t tries; uint32_t next; } pnet;
+
+static void savePrefsNet() {
+    netPrefs.putUChar("net", netId);
+    netPrefs.putUChar("region", region);
+}
+
+// Switch this base's radio to a network / region (saved).
+static void applyNet(uint8_t net, uint8_t reg) {
+    bool retune = reg != region;
+    netId = net;
+    region = reg;
+    savePrefsNet();
+    if (radioUp && retune) {
+        radio.standby();
+        radio.setFrequency(ll_region_mhz(region));
+        radio.setBandwidth(ll_region_bw_khz(region));
+    }
+    if (radioUp) radio.startReceive();
+    Serial.printf("{\"ev\":\"net\",\"net\":%u,\"region\":\"%s\"}\n", netId, ll_region_name(region));
+    app_hello(ll_region_mhz(region), ll_region_bw_khz(region), LORA_SF);
+    reportNet();
+}
 
 static void onCfgAck(uint16_t seq) {
+    if (pnet.used && pnet.req.seq == seq) {  // the gate has moved: follow it
+        pnet.used = false;
+        Serial.print("{\"ev\":\"moved\",\"ok\":1}\n");
+        app_net_moved(true);
+        applyNet(pnet.req.net, pnet.req.region);
+    }
     for (PendCfg &p : pcfg)
         if (p.used && p.seq == seq) {
             p.used = false;
@@ -297,13 +374,76 @@ void radio_send_live(uint8_t gate, uint8_t secs) {
     plive.next = millis();
 }
 
+void radio_pair(unsigned secs) {
+    if (!secs) {
+        pairUntil = 0;
+        reportNet();
+        return;
+    }
+    if (netId == LL_NET_OPEN) {  // first pairing: pick this set's network
+        uint8_t n;
+        do n = (uint8_t)esp_random(); while (n == LL_NET_OPEN || n == 0xFF);
+        applyNet(n, region);
+    }
+    pairTag = (uint16_t)esp_random();
+    pairUntil = (millis() + (secs > 300 ? 300 : secs) * 1000u) | 1;
+    pairNext = millis();
+    reportNet();
+}
+
+// Move the gates and then this base. A gate that never confirms (out of range, off) is left
+// behind and the base moves anyway.
+void radio_move_net(uint8_t net, uint8_t reg) {
+    if (net == 0xFF || reg >= LL_REGIONS) return;
+    pnet.used = true;
+    pnet.req = {};
+    pnet.req.magic = LL_MAGIC_NET;
+    pnet.req.version = LL_VERSION;
+    pnet.req.gate_id = 0xFF;
+    pnet.req.seq = ++cfgSeq;
+    pnet.req.net = net;
+    pnet.req.region = reg;
+    pnet.tries = 0;
+    pnet.next = millis();
+    pairUntil = 0;
+}
+
 // One transmission per call, at least 150 ms apart (the gate needs time to
 // re-arm its receiver after acknowledging).
 static void serviceTx() {
     uint32_t now = millis();
     if (now - lastTx < 150) return;
+    if (pnet.used && (int32_t)(now - pnet.next) >= 0) {
+        if (pnet.tries >= 6) {  // no gate confirmed: move on our own
+            pnet.used = false;
+            Serial.print("{\"ev\":\"moved\",\"ok\":0}\n");
+            app_net_moved(false);
+            applyNet(pnet.req.net, pnet.req.region);
+            return;
+        }
+        tx(&pnet.req, sizeof(pnet.req));
+        radio.startReceive();
+        lastTx = millis();
+        pnet.tries++;
+        pnet.next = lastTx + 600 + pnet.tries * 250;
+        return;
+    }
+    if (pairLeft() && (int32_t)(now - pairNext) >= 0) {
+        ll_pair_pkt_t o = {LL_MAGIC_PAIR, LL_VERSION, netId, region, pairTag};
+        txOn(LL_NET_OPEN, &o, sizeof(o));
+        radio.startReceive();
+        lastTx = millis();
+        pairNext = lastTx + 1500;
+        return;
+    }
+    if (pairUntil && !pairLeft()) {  // the window ran out with no gate
+        pairUntil = 0;
+        Serial.printf("{\"ev\":\"paired\",\"gate\":0,\"net\":%u}\n", netId);
+        app_paired(0, netId);
+        reportNet();
+    }
     if (pcal.used && (int32_t)(now - pcal.next) >= 0) {
-        radio.transmit((uint8_t *)&pcal.req, sizeof(pcal.req));
+        tx(&pcal.req, sizeof(pcal.req));
         radio.startReceive();
         lastTx = millis();
         pcal.next = lastTx + 600;
@@ -311,14 +451,14 @@ static void serviceTx() {
         return;
     }
     if (psync.used && (int32_t)(now - psync.next) >= 0) {
-        radio.transmit((uint8_t *)&psync.req, sizeof(psync.req));
+        tx(&psync.req, sizeof(psync.req));
         radio.startReceive();
         lastTx = millis();
         psync.used = false;  // the reply is the confirmation; the app asks again if it never comes
         return;
     }
     if (plive.used && (int32_t)(now - plive.next) >= 0) {
-        radio.transmit((uint8_t *)&plive.req, sizeof(plive.req));
+        tx(&plive.req, sizeof(plive.req));
         radio.startReceive();
         lastTx = millis();
         plive.next = lastTx + 500;
@@ -334,7 +474,7 @@ static void serviceTx() {
                           p.seq, p.tries);
             continue;
         }
-        radio.transmit(p.buf, p.len);
+        tx(p.buf, p.len);
         radio.startReceive();
         lastTx = millis();
         p.tries++;
@@ -344,9 +484,12 @@ static void serviceTx() {
 }
 
 static void printHello() {
-    Serial.printf("{\"ev\":\"hello\",\"role\":\"lapbase\",\"ver\":%d,\"freq\":%.1f,\"bw\":%.0f,\"sf\":%d}\n",
-                  LL_VERSION, LORA_FREQ_MHZ, LORA_BW, LORA_SF);
-    app_hello(LORA_FREQ_MHZ, LORA_BW, LORA_SF);
+    Serial.printf("{\"ev\":\"hello\",\"role\":\"lapbase\",\"ver\":%d,\"freq\":%.1f,\"bw\":%.0f,\"sf\":%d,"
+                  "\"net\":%u,\"region\":\"%s\",\"pair_s\":%u,\"other_net\":%lu}\n",
+                  LL_VERSION, ll_region_mhz(region), ll_region_bw_khz(region), LORA_SF, netId, ll_region_name(region),
+                  pairLeft(), (unsigned long)otherNet);
+    app_hello(ll_region_mhz(region), ll_region_bw_khz(region), LORA_SF);
+    reportNet();
 }
 
 static void handleLine(String &l) {
@@ -354,6 +497,19 @@ static void handleLine(String &l) {
     if (l == "INFO") {
         printHello();
         return;
+    }
+    {
+        unsigned secs, net;
+        char rw[8];
+        if (sscanf(l.c_str(), "PAIR %u", &secs) == 1) {
+            radio_pair(secs);
+            printHello();
+            return;
+        }
+        if (sscanf(l.c_str(), "NET %u %7s", &net, rw) == 2 && net <= 254 && (!strcmp(rw, "EU868") || !strcmp(rw, "US915"))) {
+            radio_move_net(net, !strcmp(rw, "US915") ? LL_REGION_US915 : LL_REGION_EU868);
+            return;
+        }
     }
     if (l == "SYNC") {
         radio_request_sync(0xFF);
@@ -401,11 +557,16 @@ void setup() {
     digitalWrite(USER_LED, HIGH);
     uint32_t t0 = millis();
     while (!Serial && millis() - t0 < 2000) delay(10);
+    netPrefs.begin("lora", false);
+    netId = netPrefs.getUChar("net", LL_NET_OPEN);
+    region = netPrefs.getUChar("region", LL_REGION_DEFAULT);
+    if (netId == 0xFF) netId = LL_NET_OPEN;
+    if (region >= LL_REGIONS) region = LL_REGION_DEFAULT;
     app_init();
     web_start();  // WiFi hotspot + pages; works even if the radio fails below
 
     loraSpi.begin(LORA_SCK, LORA_MISO, LORA_MOSI, LORA_CS);
-    int16_t st = radio.begin(LORA_FREQ_MHZ, LORA_BW, LORA_SF, LORA_CR, LORA_SYNC, LORA_TX_DBM, 8, 1.8f, false);
+    int16_t st = radio.begin(ll_region_mhz(region), ll_region_bw_khz(region), LORA_SF, LORA_CR, LORA_SYNC, LORA_TX_DBM, 8, 1.8f, false);
     if (st == RADIOLIB_ERR_NONE) st = radio.setDio2AsRfSwitch(true);
     if (st == RADIOLIB_ERR_NONE) {
         radio.setRfSwitchPins(LORA_RXEN, RADIOLIB_NC);
@@ -416,6 +577,7 @@ void setup() {
         app_radio_error(st);
         return;  // loop() still answers INFO
     }
+    radioUp = true;
     radio.startReceive();
     printHello();
 }
@@ -441,6 +603,11 @@ void loop() {
     }
     if (now - lastHb >= 1000) {
         lastHb = now;
+        static uint32_t reportedOther = 0;
+        if (pairUntil || otherNet != reportedOther) {  // the pairing countdown, another set's traffic
+            reportedOther = otherNet;
+            reportNet();
+        }
         Serial.printf("{\"ev\":\"hb\",\"ms\":%lu}\n", (unsigned long)now);
     }
     delay(1);
