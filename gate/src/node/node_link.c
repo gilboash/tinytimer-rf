@@ -61,11 +61,22 @@ esp_err_t node_link_save_role(uint8_t r) {
 
 uint8_t node_link_role(void) { return role; }
 
+
 /* ======================================================================= node ==== */
 
 static i2c_slave_dev_handle_t slv;
 static QueueHandle_t evq, passq;
 static uint8_t rx_buf[sizeof(nw_req_cfg_t) + 8];
+static esp_err_t slave_err = ESP_ERR_INVALID_STATE;  /* not started */
+static bool node_task_up;
+static volatile uint32_t n_rx, n_tx, n_bad;  /* requests received / reads answered / requests refused */
+void node_link_node_status(const char **i2c, bool *task, uint32_t *rx, uint32_t *tx, uint32_t *bad) {
+    *i2c = esp_err_to_name(slave_err);
+    *task = node_task_up;
+    *rx = n_rx;
+    *tx = n_tx;
+    *bad = n_bad;
+}
 static volatile size_t rx_len;
 enum { EV_RX = 1, EV_TX = 2 };
 
@@ -76,6 +87,7 @@ static IRAM_ATTR bool on_receive(i2c_slave_dev_handle_t h, const i2c_slave_rx_do
     for (size_t k = 0; k < n; k++) rx_buf[k] = e->buffer[k];
     rx_len = n;
     uint8_t ev = EV_RX;
+    n_rx++;
     BaseType_t woken = pdFALSE;
     xQueueSendFromISR(evq, &ev, &woken);
     return woken == pdTRUE;
@@ -86,6 +98,7 @@ static IRAM_ATTR bool on_request(i2c_slave_dev_handle_t h, const i2c_slave_reque
     (void)e;
     (void)arg;
     uint8_t ev = EV_TX;
+    n_tx++;
     BaseType_t woken = pdFALSE;
     xQueueSendFromISR(evq, &ev, &woken);
     return woken == pdTRUE;
@@ -141,7 +154,10 @@ static void node_task(void *arg) {
             memcpy(buf, rx_buf, len);
             nw_req_cfg_t r;
             bool has_cfg;
-            if (!np_parse_req(buf, len, &r, &has_cfg)) continue;
+            if (!np_parse_req(buf, len, &r, &has_cfg)) {
+                n_bad++;
+                continue;
+            }
             req_id = r.hdr.req_id;
             np_ring_ack(ring, boot, &r.hdr);
             if (has_cfg && r.cfg_rev != cfg_rev) {
@@ -399,12 +415,9 @@ esp_err_t node_link_start(void) {
         evq = xQueueCreate(8, 1);
         passq = xQueueCreate(16, sizeof(gate_pass_t));
         if (!evq || !passq) return ESP_ERR_NO_MEM;
-        esp_err_t e = slave_open();
-        if (e != ESP_OK) {
-            link_printf("NODE {\"err\":\"i2c slave %s\"}\n", esp_err_to_name(e));
-            return ESP_OK;
-        }
-        xTaskCreate(node_task, "node", 4096, NULL, 6, NULL);
+        slave_err = slave_open();
+        if (slave_err != ESP_OK) return ESP_OK;  /* ROLE? reports it */
+        node_task_up = xTaskCreate(node_task, "node", 3072, NULL, 6, NULL) == pdPASS;
         return ESP_OK;
     }
     peers = calloc(GATE_MAX_NODES + 1, sizeof(peer_t));

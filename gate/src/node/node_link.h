@@ -19,6 +19,9 @@ uint8_t node_link_load_role(void);
 /* Save a new role; it takes effect at the next boot. */
 esp_err_t node_link_save_role(uint8_t role);
 uint8_t node_link_role(void);
+/* Node: whether the I2C slave and its task started ("ESP_OK"), and the master's requests and
+ * reads seen so far (ROLE?). */
+void node_link_node_status(const char **i2c, bool *task, uint32_t *rx, uint32_t *tx, uint32_t *bad);
 /* Start the I2C side of the role. A missing bus or node never fails the boot. */
 esp_err_t node_link_start(void);
 /* Master: poll the next receiver if it is due (called from the LoRa task's loop). */

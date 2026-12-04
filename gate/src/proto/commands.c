@@ -33,6 +33,7 @@
 #include "gate_io.h"
 #include "lora_link.h"
 #include "node_link.h"
+#include "node_wire.h"
 #include "esp_system.h"
 
 /* Multi-part replies are assembled here and queued as one item: the scanner
@@ -419,7 +420,17 @@ static bool handle_gate(char *line) {
         reply_add("}\n");
         reply_send();
     } else if (!strcmp(line, "ROLE?")) {
-        link_printf("ROLE {\"role\":%u}\n", node_link_role());
+        if (!node_link_role()) {
+            link_printf("ROLE {\"role\":0}\n");
+        } else {
+            const char *i2c;
+            bool task;
+            uint32_t rx, tx, bad;
+            node_link_node_status(&i2c, &task, &rx, &tx, &bad);
+            link_printf("ROLE {\"role\":%u,\"addr\":\"0x%02x\",\"i2c\":\"%s\",\"task\":%d,\"requests\":%" PRIu32
+                        ",\"reads\":%" PRIu32 ",\"refused\":%" PRIu32 "}\n",
+                        node_link_role(), NW_ADDR_BASE + node_link_role(), i2c, task, rx, tx, bad);
+        }
     } else if (!strcmp(line, "NODES?")) {
         reply_add("NODES {");
         reply_nodes();
