@@ -6,6 +6,8 @@ set(sources
     "gate/gate.c"
     "gate/gate_io.c"
     "gate/lora_link.cpp"
+    "node/node_proto.c"
+    "node/node_link.c"
     "scan/profile.c"
     "scan/planner.c"
     "scan/metrics.c"
@@ -13,7 +15,7 @@ set(sources
     "scan/scanner.c"
     "dsp/psd.c"
     "dsp/fft_eval.c")
-set(includes "." "radio" "dsp" "scan" "proto" "gate" "${CMAKE_CURRENT_LIST_DIR}/../../common")
+set(includes "." "radio" "dsp" "scan" "proto" "gate" "node" "${CMAKE_CURRENT_LIST_DIR}/../../common")
 
 if(IDF_TARGET STREQUAL "esp32s3")
     list(APPEND sources "radio/s3/radio_s3.c" "radio/s3/recal_s3.c" "radio/s3/s3_fft_rnd.S")
@@ -35,7 +37,7 @@ endif()
 idf_component_register(SRCS ${sources}
     INCLUDE_DIRS ${includes}
     LDFRAGMENTS ${ldfragments}
-    REQUIRES esp_app_format esp_driver_gpio esp_driver_spi esp_driver_ledc esp_driver_usb_serial_jtag esp_wifi esp_phy esp_timer esp_hw_support
+    REQUIRES esp_app_format esp_driver_gpio esp_driver_i2c esp_driver_spi esp_driver_ledc esp_driver_usb_serial_jtag esp_wifi esp_phy esp_timer esp_hw_support
              nvs_flash esp_rom espressif__esp-dsp)
 
 # For INFO only, so a new commit recompiles just commands.c (FW_COMMIT_DATE is

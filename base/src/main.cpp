@@ -13,6 +13,7 @@
 //        NAME <pilot> <text>   SET <laps> <holeshot 0|1> <countdown> <min_lap_ms>   SYNC
 //        LIVE <secs>                  (0 = stop; live levels come back as {"ev":"live",...})
 //        CAL <noise|peak> [secs]      (result comes back as {"ev":"cal",...})
+//        RXMAP <rx of pilot 1> ... <rx of pilot 8>   (0 = the gate, 1..4 = receiver node)
 //        PAIR <secs>                  (0 = stop; offer this base's network to unpaired gates)
 //        NET <0-254> <EU868|US915>    (move this base and its gates; 0 = the open network)
 //        INFO
@@ -130,14 +131,14 @@ static void onStatus(const uint8_t *b, size_t len, uint32_t rxMs, float rssi, fl
     memcpy(&s, b, len);
     sendAck(s.gate_id, s.seq, rssi, snr);
     Serial.printf("{\"ev\":\"status\",\"gate\":%u,\"ms\":%lu,\"sent_ms\":%lu,\"rssi\":%.0f,\"snr\":%.1f,"
-                  "\"minlap\":%u,\"dropped\":%u,\"metric\":\"%s\",\"rev\":%u,\"pilots\":[",
+                  "\"minlap\":%u,\"dropped\":%u,\"metric\":\"%s\",\"rev\":%u,\"nodes\":%u,\"pilots\":[",
                   s.gate_id, (unsigned long)rxMs, (unsigned long)s.sent_ms, rssi, snr, s.min_lap_ms_div10 * 10,
-                  s.dropped, (s.flags & LL_STATUS_SNR) ? "snr" : "rssi", s.meta_rev);
+                  s.dropped, (s.flags & LL_STATUS_SNR) ? "snr" : "rssi", s.meta_rev, s.nodes);
     for (int i = 0; i < LL_MAX_PILOTS; i++)
         Serial.printf("%s{\"n\":%d,\"f\":%u,\"e\":%u,\"x\":%u}", i ? "," : "", i + 1, s.pilot[i].freq_mhz,
                       s.pilot[i].enter_at, s.pilot[i].exit_at);
     Serial.print("]}\n");
-    app_rx_status(s.gate_id, s.sent_ms, rssi, snr, s.min_lap_ms_div10 * 10, s.dropped, s.pilot, (s.flags & LL_STATUS_SNR) != 0, s.meta_rev);
+    app_rx_status(s.gate_id, s.sent_ms, rssi, snr, s.min_lap_ms_div10 * 10, s.dropped, s.pilot, (s.flags & LL_STATUS_SNR) != 0, s.meta_rev, s.nodes);
 }
 
 static void onCfgAck(uint16_t seq);
@@ -182,7 +183,7 @@ static void pollRadio() {
         else if (buf[0] == LL_MAGIC_SYNC && len == sizeof(ll_sync_pkt_t)) {
             ll_sync_pkt_t y;
             memcpy(&y, buf, sizeof(y));
-            app_rx_sync(y.gate_id, y.meta_rev, y.laps, y.flags, y.countdown, y.min_lap_ms, y.name);
+            app_rx_sync(y.gate_id, y.meta_rev, y.laps, y.flags, y.countdown, y.min_lap_ms, y.name, y.rx);
             Serial.printf("{\"ev\":\"sync\",\"gate\":%u,\"rev\":%u,\"laps\":%u,\"holeshot\":%u,\"countdown\":%u,\"min_lap_ms\":%u,\"names\":[",
                           y.gate_id, y.meta_rev, y.laps, (y.flags & LL_SET_HOLESHOT) ? 1 : 0, y.countdown, y.min_lap_ms);
             for (int i = 0; i < LL_MAX_PILOTS; i++) {
@@ -191,6 +192,8 @@ static void pollRadio() {
                 nm[LL_NAME_LEN] = 0;
                 Serial.printf("%s\"%s\"", i ? "," : "", nm);
             }
+            Serial.print("],\"rx\":[");
+            for (int i = 0; i < LL_MAX_PILOTS; i++) Serial.printf("%s%u", i ? "," : "", y.rx[i]);
             Serial.print("]}\n");
         }
         else if (buf[0] == LL_MAGIC_LIVE && len == sizeof(ll_live_pkt_t)) {
@@ -337,6 +340,16 @@ void radio_send_set(uint8_t gate, uint8_t laps, uint8_t flags, uint8_t countdown
     t.countdown = countdown;
     t.min_lap_ms = min_lap_ms;
     queuePkt(&t, sizeof(t), gate, 0, t.seq);
+}
+
+void radio_send_rxmap(uint8_t gate, const uint8_t rx[LL_MAX_PILOTS]) {
+    ll_rxmap_pkt_t m = {};
+    m.magic = LL_MAGIC_RXMAP;
+    m.version = LL_VERSION;
+    m.gate_id = gate;
+    m.seq = ++cfgSeq;
+    memcpy(m.rx, rx, LL_MAX_PILOTS);
+    queuePkt(&m, sizeof(m), gate, 0, m.seq);
 }
 
 void radio_request_sync(uint8_t gate) {
@@ -501,6 +514,13 @@ static void handleLine(String &l) {
     {
         unsigned secs, net;
         char rw[8];
+        unsigned r[8];
+        if (sscanf(l.c_str(), "RXMAP %u %u %u %u %u %u %u %u", &r[0], &r[1], &r[2], &r[3], &r[4], &r[5], &r[6], &r[7]) == 8) {
+            uint8_t rx[8];
+            for (int i = 0; i < 8; i++) rx[i] = r[i] > 4 ? 0 : (uint8_t)r[i];
+            radio_send_rxmap(0xFF, rx);
+            return;
+        }
         if (sscanf(l.c_str(), "PAIR %u", &secs) == 1) {
             radio_pair(secs);
             printHello();

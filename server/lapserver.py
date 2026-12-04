@@ -33,7 +33,7 @@ except ImportError:  # --sim works without it
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(os.path.dirname(HERE), "web")
-DATA = os.path.join(HERE, "data")
+DATA = os.environ.get("LAPTIMER_DATA") or os.path.join(HERE, "data")  # a separate folder keeps test runs off your settings
 PORT = int(os.environ.get("LAPTIMER_PORT", "8421"))
 
 # Raceband R1..R8, the gate's default channel plan.
@@ -53,7 +53,7 @@ def default_config():
     return {
         "pilots": [
             {"n": i + 1, "name": "Ron" if i == 0 else f"Pilot {i + 1}", "color": COLORS[i], "freq": RACEBAND[i],
-             "enabled": False, "enter": 64, "exit": 32}
+             "enabled": False, "enter": 64, "exit": 32, "rx": 0}
             for i in range(8)
         ],
         "v": 2,  # 2: thresholds are SNR codes (1 had RSSI-scale 125/105)
@@ -292,7 +292,8 @@ class App:
             self.adopt(pilots=[{"n": p["n"], "freq": p["freq"], "enter": p["enter"], "exit": p["exit"]} for p in d["pilots"]],
                        names=[p.get("name") for p in d["pilots"]],
                        settings={"laps": race["laps"], "holeshot": bool(race["holeshot"]), "countdown": race["countdown"]} if race else None,
-                       min_lap_ms=d.get("min_lap_ms"))
+                       min_lap_ms=d.get("min_lap_ms"),
+                       rx=[p.get("rx", 0) for p in d["pilots"]])
         elif kind == "LORA":
             self.gate_state["lora"] = d
             self.hub.publish({"type": "lora", "d": d})
@@ -361,7 +362,7 @@ class App:
         elif ev == "sync":
             self.synced_rev = d.get("rev")
             self.adopt(names=d.get("names"), settings={"laps": d["laps"], "holeshot": bool(d["holeshot"]), "countdown": d["countdown"]},
-                       min_lap_ms=d.get("min_lap_ms"))
+                       min_lap_ms=d.get("min_lap_ms"), rx=d.get("rx"))
         elif ev == "live":
             # live levels the gate streams over LoRa: same message as the gate's own USB stream
             lv, hold = d["l"], d["h"]
@@ -413,9 +414,15 @@ class App:
         b = text.encode("utf-8")[:12]
         return b.decode("utf-8", "ignore").replace('"', "").replace("\\", "").strip()
 
-    def adopt(self, pilots=None, names=None, settings=None, min_lap_ms=None):
-        """pilots: [{n, freq, enter, exit}]; names: [str]*8; settings: {laps, holeshot, countdown}."""
+    def adopt(self, pilots=None, names=None, settings=None, min_lap_ms=None, rx=None):
+        """pilots: [{n, freq, enter, exit}]; names: [str]*8; settings: {laps, holeshot, countdown};
+        rx: receiver per pilot, [0-4]*8."""
         changed = False
+        if rx and not self._recent("rx"):
+            for i, r in enumerate(rx[:8]):
+                if 0 <= r <= 4 and self.pilot(i + 1).get("rx", 0) != r:
+                    self.pilot(i + 1)["rx"] = r
+                    changed = True
         for q in pilots or []:
             n = q["n"]
             if not 1 <= n <= 8 or self._recent(("p", n)):
@@ -460,6 +467,12 @@ class App:
             self.send_dev("gate", f"GATE MINLAP {st['min_lap_ms']}")
         else:
             self.send_dev("base", f"SET {st['laps']} {hs} {st['countdown']} {st['min_lap_ms']}")
+
+    def forward_rx(self, n):
+        """A pilot's receiver: over USB to the gate (RX), else the whole map over LoRa (RXMAP)."""
+        self.edit_t["rx"] = time.time()
+        if not self.send_dev("gate", f"RX {n} {self.pilot(n).get('rx', 0)}"):
+            self.send_dev("base", "RXMAP " + " ".join(str(self.pilot(i).get("rx", 0)) for i in range(1, 9)))
 
     def push_gate(self, line):
         return self.send_dev("gate", line)
@@ -746,8 +759,10 @@ def make_handler(app):
                 before = dict(p)
                 if "name" in body:
                     body["name"] = app.clip_name(str(body["name"])) or p["name"]
+                if "rx" in body and not 0 <= int(body["rx"]) <= 4:
+                    return self._send(400, {"error": "receiver 0-4"})
                 for k, cast in (("name", str), ("color", str), ("freq", int), ("enabled", bool),
-                                ("enter", int), ("exit", int)):
+                                ("enter", int), ("exit", int), ("rx", int)):
                     if k in body:
                         p[k] = cast(body[k])
                 if not (1 <= p["exit"] < p["enter"] <= 254):
@@ -757,6 +772,8 @@ def make_handler(app):
                 via = None
                 if p["name"] != before["name"]:
                     app.forward_name(num, p["name"])
+                if p.get("rx", 0) != before.get("rx", 0):
+                    app.forward_rx(num)
                 if any(p[k] != before[k] for k in ("freq", "enabled", "enter", "exit")):
                     app.edit_t[("p", num)] = time.time()
                     if body.get("push", True):

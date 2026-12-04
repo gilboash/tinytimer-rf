@@ -1,0 +1,327 @@
+/* GPL-3.0-or-later. */
+#include <stdlib.h>
+#include <string.h>
+#include "driver/i2c_master.h"
+#include "driver/i2c_slave.h"
+#include "esp_attr.h"
+#include "esp_random.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+#include "nvs.h"
+#include "link.h"
+#include "node_link.h"
+#include "node_proto.h"
+
+/* XIAO ESP32-C5 pins. The master's D0-D4 and D8-D10 belong to the LoRa module. D6 is the
+ * UART TX pin the boot ROM prints its log on: as SCL that is harmless (no START without SDA
+ * moving), as SDA it could look like a START to the nodes. */
+#define MASTER_SDA 12 /* D7 */
+#define MASTER_SCL 11 /* D6 */
+#define NODE_SDA 23   /* D4 */
+#define NODE_SCL 24   /* D5 */
+#define BUS_HZ 100000
+#define POLL_MS 50
+#define PROBE_EVERY 20     /* polls between visits to a receiver with no pilots (once a second) */
+#define OFFLINE_AFTER 3    /* failed polls in a row */
+#define XFER_TIMEOUT_MS 30
+#define NVS_NAMESPACE "node"
+#define NVS_KEY_ROLE "role"
+
+static uint8_t role;
+
+static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
+
+uint8_t node_link_load_role(void) {
+    nvs_handle_t h;
+    uint8_t v = 0;
+    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &h) == ESP_OK) {
+        if (nvs_get_u8(h, NVS_KEY_ROLE, &v) != ESP_OK || v > GATE_MAX_NODES) v = 0;
+        nvs_close(h);
+    }
+    role = v;
+    return role;
+}
+
+esp_err_t node_link_save_role(uint8_t r) {
+    if (r > GATE_MAX_NODES) return ESP_ERR_INVALID_ARG;
+    nvs_handle_t h;
+    esp_err_t e = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h);
+    if (e != ESP_OK) return e;
+    e = nvs_set_u8(h, NVS_KEY_ROLE, r);
+    if (e == ESP_OK) e = nvs_commit(h);
+    nvs_close(h);
+    return e;
+}
+
+uint8_t node_link_role(void) { return role; }
+
+/* ======================================================================= node ==== */
+
+static i2c_slave_dev_handle_t slv;
+static QueueHandle_t evq, passq;
+static uint8_t rx_buf[sizeof(nw_req_cfg_t) + 8];
+static volatile size_t rx_len;
+enum { EV_RX = 1, EV_TX = 2 };
+
+static IRAM_ATTR bool on_receive(i2c_slave_dev_handle_t h, const i2c_slave_rx_done_event_data_t *e, void *arg) {
+    (void)h;
+    (void)arg;
+    size_t n = e->length < sizeof(rx_buf) ? e->length : sizeof(rx_buf);
+    for (size_t k = 0; k < n; k++) rx_buf[k] = e->buffer[k];
+    rx_len = n;
+    uint8_t ev = EV_RX;
+    BaseType_t woken = pdFALSE;
+    xQueueSendFromISR(evq, &ev, &woken);
+    return woken == pdTRUE;
+}
+
+static IRAM_ATTR bool on_request(i2c_slave_dev_handle_t h, const i2c_slave_request_event_data_t *e, void *arg) {
+    (void)h;
+    (void)e;
+    (void)arg;
+    uint8_t ev = EV_TX;
+    BaseType_t woken = pdFALSE;
+    xQueueSendFromISR(evq, &ev, &woken);
+    return woken == pdTRUE;
+}
+
+static esp_err_t slave_open(void) {
+    i2c_slave_config_t c = {
+        .i2c_port = I2C_NUM_0,
+        .sda_io_num = NODE_SDA,
+        .scl_io_num = NODE_SCL,
+        .clk_source = I2C_CLK_SRC_DEFAULT,
+        .send_buf_depth = 128,
+        .receive_buf_depth = 128,
+        .slave_addr = NW_ADDR_BASE + role,
+        .addr_bit_len = I2C_ADDR_BIT_LEN_7,
+    };
+    c.flags.enable_internal_pullup = 1;
+    esp_err_t e = i2c_new_slave_device(&c, &slv);
+    if (e != ESP_OK) return e;
+    i2c_slave_event_callbacks_t cb = {.on_request = on_request, .on_receive = on_receive};
+    return i2c_slave_register_event_callbacks(slv, &cb, NULL);
+}
+
+static void apply_cfg(const nw_req_cfg_t *c) {
+    gate_set_min_lap_ms(c->min_lap_ms);
+    for (unsigned j = 0; j < NW_SEATS; j++) {
+        ll_pilot_cfg_t p = {c->seat[j].freq_mhz, c->seat[j].enter_at, c->seat[j].exit_at};
+        if (!gate_set_pilot(j + 1, &p)) {  /* bad thresholds: keep the channel off */
+            ll_pilot_cfg_t off;
+            gate_get_pilot(j + 1, &off);
+            off.freq_mhz = 0;
+            gate_set_pilot(j + 1, &off);
+        }
+    }
+}
+
+static void node_task(void *arg) {
+    (void)arg;
+    np_ring_t *ring = calloc(1, sizeof(np_ring_t));
+    np_ring_init(ring);
+    uint8_t boot;
+    do boot = (uint8_t)esp_random(); while (!boot);
+    uint8_t cfg_rev = 0, req_id = 0;
+    for (;;) {
+        uint8_t ev;
+        bool got = xQueueReceive(evq, &ev, pdMS_TO_TICKS(20)) == pdTRUE;
+        gate_pass_t p;
+        while (xQueueReceive(passq, &p, 0) == pdTRUE) np_ring_push(ring, p.pilot, p.pass_ms, p.peak);
+        if (!got) continue;
+        if (ev == EV_RX) {
+            uint8_t buf[sizeof(rx_buf)];
+            size_t len = rx_len;
+            memcpy(buf, rx_buf, len);
+            nw_req_cfg_t r;
+            bool has_cfg;
+            if (!np_parse_req(buf, len, &r, &has_cfg)) continue;
+            req_id = r.hdr.req_id;
+            np_ring_ack(ring, boot, &r.hdr);
+            if (has_cfg && r.cfg_rev != cfg_rev) {
+                apply_cfg(&r);
+                cfg_rev = r.cfg_rev;
+            }
+            if (r.hdr.flags & NW_REQ_RESYNC) {  /* drop a half-read response: restart the device */
+                i2c_del_slave_device(slv);
+                slave_open();
+                xQueueReset(evq);
+            }
+        } else {  /* the master is reading: answer now (it waits, SCL held low) */
+            gate_view_t v;
+            gate_view(&v);
+            nw_resp_t resp;
+            np_build_resp(ring, req_id, boot, cfg_rev, now_ms(), v.level, v.hold, v.crossing, v.enabled, &resp);
+            const uint8_t *d = (const uint8_t *)&resp;
+            uint32_t done = 0, w = 0;
+            while (done < sizeof(resp) && i2c_slave_write(slv, d + done, sizeof(resp) - done, &w, 50) == ESP_OK && w)
+                done += w;
+        }
+    }
+}
+
+void node_link_push_pass(const gate_pass_t *p) {
+    if (passq) xQueueSend(passq, p, 0);
+}
+
+/* ===================================================================== master ==== */
+
+typedef struct {
+    i2c_master_dev_handle_t dev;
+    np_peer_t peer;
+    uint8_t rev, node_rev;      /* table revision we hold / the node reports */
+    nw_seat_t sent[NW_SEATS];
+    uint16_t sent_min_lap;
+    uint8_t fails;
+    node_status_t st;
+} peer_t;
+
+static i2c_master_bus_handle_t bus;
+static peer_t *peers;  /* [GATE_MAX_NODES + 1], heap (the C5's static RAM is nearly full) */
+static portMUX_TYPE smux = portMUX_INITIALIZER_UNLOCKED;
+
+static void mark_failed(unsigned n) {
+    peer_t *q = &peers[n];
+    portENTER_CRITICAL(&smux);
+    q->st.errors++;
+    if (++q->fails >= OFFLINE_AFTER) q->st.online = false;
+    bool off = !q->st.online;
+    portEXIT_CRITICAL(&smux);
+    if (off)
+        for (unsigned j = 0; j < GATE_SEATS; j++)
+            if (gate_get_rx(j + 1) == n) gate_remote_levels(j, 0, 0, false, false);
+}
+
+static void poll_node(unsigned n, uint8_t *req_id) {
+    peer_t *q = &peers[n];
+    /* The table this node should scan: its pilots, every other pilot off. */
+    nw_req_cfg_t cfg = {0};
+    cfg.min_lap_ms = gate_min_lap_ms();
+    for (unsigned j = 0; j < NW_SEATS; j++) {
+        ll_pilot_cfg_t p;
+        gate_get_pilot(j + 1, &p);
+        cfg.seat[j] = (nw_seat_t){gate_get_rx(j + 1) == n ? p.freq_mhz : 0, p.enter_at, p.exit_at};
+    }
+    if (memcmp(cfg.seat, q->sent, sizeof(q->sent)) || cfg.min_lap_ms != q->sent_min_lap) {
+        memcpy(q->sent, cfg.seat, sizeof(q->sent));
+        q->sent_min_lap = cfg.min_lap_ms;
+        q->rev = q->rev == 255 ? 1 : q->rev + 1;
+    }
+    cfg.cfg_rev = q->rev;
+    uint8_t out[sizeof(nw_req_cfg_t)], in[sizeof(nw_resp_t)];
+    uint8_t id = ++*req_id;
+    size_t len = np_build_req(id, &q->peer, q->node_rev != q->rev ? &cfg : NULL, 0, out);
+    esp_err_t e = i2c_master_transmit_receive(q->dev, out, len, in, sizeof(in), XFER_TIMEOUT_MS);
+    uint32_t now = now_ms();
+    if (e != ESP_OK) {
+        if (e == ESP_ERR_TIMEOUT) i2c_master_bus_reset(bus);
+        mark_failed(n);
+        return;
+    }
+    nw_resp_t r;
+    int c = np_check_resp(in, sizeof(in), id, &r);
+    if (c) {
+        /* Half a response from an earlier poll is still in the node's buffer: have it start over. */
+        uint8_t rs[sizeof(nw_req_t)];
+        size_t rl = np_build_req(++*req_id, NULL, NULL, NW_REQ_RESYNC, rs);
+        i2c_master_transmit(q->dev, rs, rl, XFER_TIMEOUT_MS);
+        mark_failed(n);
+        return;
+    }
+    np_got_t got[NW_PASSES];
+    unsigned ng = np_take(&q->peer, &r, now, got);
+    for (unsigned k = 0; k < ng; k++)
+        if (gate_get_rx(got[k].pilot) == n) gate_remote_pass(got[k].pilot - 1, got[k].pass_ms, got[k].peak);
+    for (unsigned j = 0; j < GATE_SEATS; j++)
+        if (gate_get_rx(j + 1) == n)
+            gate_remote_levels(j, r.level[j], r.hold[j], (r.crossing >> j) & 1, (r.scanning >> j) & 1);
+    portENTER_CRITICAL(&smux);
+    q->node_rev = r.cfg_rev;
+    q->fails = 0;
+    q->st.online = true;
+    q->st.ok++;
+    q->st.last_ok_ms = now | 1;
+    q->st.scanning = r.scanning;
+    portEXIT_CRITICAL(&smux);
+}
+
+static void master_task(void *arg) {
+    (void)arg;
+    uint8_t req_id = 0;
+    uint32_t cycle = 0;
+    TickType_t last = xTaskGetTickCount();
+    for (;;) {
+        cycle++;
+        for (unsigned n = 1; n <= GATE_MAX_NODES; n++) {
+            bool assigned = false;
+            for (unsigned p = 1; p <= GATE_SEATS; p++)
+                if (gate_get_rx(p) == n) assigned = true;
+            peers[n].st.assigned = assigned;
+            if (assigned || cycle % PROBE_EVERY == n) poll_node(n, &req_id);
+        }
+        vTaskDelayUntil(&last, pdMS_TO_TICKS(POLL_MS));
+    }
+}
+
+void node_link_status(node_status_t out[GATE_MAX_NODES + 1]) {
+    memset(out, 0, sizeof(node_status_t) * (GATE_MAX_NODES + 1));
+    if (!peers) return;
+    portENTER_CRITICAL(&smux);
+    for (unsigned n = 1; n <= GATE_MAX_NODES; n++) out[n] = peers[n].st;
+    portEXIT_CRITICAL(&smux);
+}
+
+uint8_t node_link_online_mask(void) {
+    uint8_t m = 0;
+    if (!peers) return 0;
+    portENTER_CRITICAL(&smux);
+    for (unsigned n = 1; n <= GATE_MAX_NODES; n++)
+        if (peers[n].st.online) m |= (uint8_t)(1u << (n - 1));
+    portEXIT_CRITICAL(&smux);
+    return m;
+}
+
+/* ====================================================================== start ==== */
+
+esp_err_t node_link_start(void) {
+    if (role) {
+        evq = xQueueCreate(8, 1);
+        passq = xQueueCreate(16, sizeof(gate_pass_t));
+        if (!evq || !passq) return ESP_ERR_NO_MEM;
+        esp_err_t e = slave_open();
+        if (e != ESP_OK) {
+            link_printf("NODE {\"err\":\"i2c slave %s\"}\n", esp_err_to_name(e));
+            return ESP_OK;
+        }
+        xTaskCreate(node_task, "node", 4096, NULL, 6, NULL);
+        return ESP_OK;
+    }
+    peers = calloc(GATE_MAX_NODES + 1, sizeof(peer_t));
+    if (!peers) return ESP_ERR_NO_MEM;
+    i2c_master_bus_config_t bc = {
+        .i2c_port = I2C_NUM_0,
+        .sda_io_num = MASTER_SDA,
+        .scl_io_num = MASTER_SCL,
+        .clk_source = I2C_CLK_SRC_DEFAULT,
+        .glitch_ignore_cnt = 7,
+    };
+    bc.flags.enable_internal_pullup = 1;
+    esp_err_t e = i2c_new_master_bus(&bc, &bus);
+    if (e != ESP_OK) {
+        link_printf("NODE {\"err\":\"i2c master %s\"}\n", esp_err_to_name(e));
+        return ESP_OK;
+    }
+    for (unsigned n = 1; n <= GATE_MAX_NODES; n++) {
+        i2c_device_config_t dc = {
+            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+            .device_address = NW_ADDR_BASE + n,
+            .scl_speed_hz = BUS_HZ,
+            .scl_wait_us = 20000, /* the node stretches SCL while it builds its answer */
+        };
+        i2c_master_bus_add_device(bus, &dc, &peers[n].dev);
+    }
+    xTaskCreate(master_task, "nodes", 4096, NULL, 5, NULL);
+    return ESP_OK;
+}

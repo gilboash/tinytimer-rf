@@ -7,6 +7,7 @@
 #include "gate_io.h"
 #include "link.h"
 #include "lora_link.h"
+#include "node_link.h"
 
 static volatile unsigned stream_hz;
 
@@ -39,7 +40,8 @@ static void io_task(void *arg) {
             link_printf("LAP {\"p\":%u,\"n\":%u,\"t\":%u,\"lap_ms\":%u,\"peak\":%u,\"xp\":%u,\"xl\":%u,\"lv\":[%u,%u,%u,%u,%u,%u,%u,%u]}\n",
                         p.pilot, p.count, (unsigned)p.pass_ms, (unsigned)p.lap_ms, p.peak, p.xp, p.xl, p.lv[0], p.lv[1], p.lv[2],
                         p.lv[3], p.lv[4], p.lv[5], p.lv[6], p.lv[7]);
-            lora_link_queue_pass(&p);
+            if (gate_is_node()) node_link_push_pass(&p);  /* for the master's next poll */
+            else lora_link_queue_pass(&p);
         }
         int64_t now = esp_timer_get_time();
         if (hz && now >= next_stream) {

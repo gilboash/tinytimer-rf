@@ -17,7 +17,8 @@
 #pragma once
 #include <stdint.h>
 
-#define LL_VERSION       2   /* 2: every frame starts with the network byte (see Pairing) */
+#define LL_VERSION       3   /* 2: every frame starts with the network byte (see Pairing);
+                              * 3: receivers per pilot (RXMAP, SYNC.rx, STATUS.nodes) */
 #define LL_MAX_PILOTS    8
 
 /* Pairing. Every LoRa frame is one network byte followed by one of the packets below, and a
@@ -58,6 +59,7 @@ static inline const char *ll_region_name(uint8_t r) { return r == LL_REGION_US91
 #define LL_MAGIC_PAIR    'P' /* base -> gates, on network 0: join my network       */
 #define LL_MAGIC_PAIRACK 'A' /* gate -> base, on network 0: joined                 */
 #define LL_MAGIC_NET     'W' /* base -> gate: move to this network / region (ACKed like CFG) */
+#define LL_MAGIC_RXMAP   'X' /* base -> gate: which receiver scans each pilot (ACKed like CFG) */
 
 #define LL_PASSES_PER_PACKET 3
 
@@ -108,7 +110,8 @@ typedef struct {
     uint16_t dropped;   /* pass entries given up on after retries */
     ll_pilot_cfg_t pilot[LL_MAX_PILOTS];
     uint8_t  flags;     /* LL_STATUS_SNR: level codes are dB above the noise floor, not RSSI */
-    uint8_t  meta_rev;  /* changes whenever the names or race options change: ask for a SYNC */
+    uint8_t  meta_rev;  /* changes whenever the names, race options or receivers change: ask for a SYNC */
+    uint8_t  nodes;     /* bit n-1: receiver node n answers the gate (common/node_wire.h) */
 } ll_status_pkt_t;
 #define LL_STATUS_SNR 0x01
 
@@ -209,7 +212,16 @@ typedef struct {
     uint8_t  laps, flags, countdown;
     uint16_t min_lap_ms;
     char     name[LL_MAX_PILOTS][LL_NAME_LEN];
+    uint8_t  rx[LL_MAX_PILOTS];  /* receiver per pilot: 0 = the gate itself, 1..4 = node */
 } ll_sync_pkt_t;
+
+typedef struct {
+    uint8_t  magic;     /* LL_MAGIC_RXMAP */
+    uint8_t  version;
+    uint8_t  gate_id;
+    uint16_t seq;
+    uint8_t  rx[LL_MAX_PILOTS];
+} ll_rxmap_pkt_t;
 
 typedef struct {
     uint8_t  magic;     /* LL_MAGIC_PAIR */
@@ -246,7 +258,7 @@ typedef struct {
 _Static_assert(sizeof(ll_pass_t) == 13, "ll_pass_t layout");
 _Static_assert(sizeof(ll_pass_pkt_t) == 49, "ll_pass_pkt_t layout");
 _Static_assert(sizeof(ll_ack_pkt_t) == 8, "ll_ack_pkt_t layout");
-_Static_assert(sizeof(ll_status_pkt_t) == 47, "ll_status_pkt_t layout");
+_Static_assert(sizeof(ll_status_pkt_t) == 48, "ll_status_pkt_t layout");
 _Static_assert(sizeof(ll_cfg_pkt_t) == 11, "ll_cfg_pkt_t layout");
 _Static_assert(sizeof(ll_cal_req_t) == 7, "ll_cal_req_t layout");
 _Static_assert(sizeof(ll_cal_res_t) == 30, "ll_cal_res_t layout");
@@ -255,7 +267,8 @@ _Static_assert(sizeof(ll_live_pkt_t) == 22, "ll_live_pkt_t layout");
 _Static_assert(sizeof(ll_name_pkt_t) == 18, "ll_name_pkt_t layout");
 _Static_assert(sizeof(ll_set_pkt_t) == 10, "ll_set_pkt_t layout");
 _Static_assert(sizeof(ll_syncreq_pkt_t) == 5, "ll_syncreq_pkt_t layout");
-_Static_assert(sizeof(ll_sync_pkt_t) == 107, "ll_sync_pkt_t layout");
+_Static_assert(sizeof(ll_sync_pkt_t) == 115, "ll_sync_pkt_t layout");
+_Static_assert(sizeof(ll_rxmap_pkt_t) == 13, "ll_rxmap_pkt_t layout");
 _Static_assert(sizeof(ll_pair_pkt_t) == 6, "ll_pair_pkt_t layout");
 _Static_assert(sizeof(ll_pairack_pkt_t) == 6, "ll_pairack_pkt_t layout");
 _Static_assert(sizeof(ll_net_pkt_t) == 7, "ll_net_pkt_t layout");

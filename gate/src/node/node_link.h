@@ -1,0 +1,41 @@
+/* Receiver nodes over I2C (node_wire.h). One firmware, two roles, kept in flash:
+ *   master (role 0, the default): the board with the LoRa module. It scans the pilots assigned to
+ *     receiver 0 itself and polls receiver nodes 1..4 for the rest (SDA D7, SCL D6).
+ *   node n (role 1..4): scans the pilots the master assigns to it and answers the master's polls
+ *     at I2C address 0x10 + n (SDA D4, SCL D5). No LoRa.
+ * GPL-3.0-or-later. */
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+#include "esp_err.h"
+#include "gate.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* The role saved in flash (0 = master, 1..4 = node). Call after nvs_flash_init. */
+uint8_t node_link_load_role(void);
+/* Save a new role; it takes effect at the next boot. */
+esp_err_t node_link_save_role(uint8_t role);
+uint8_t node_link_role(void);
+/* Start the I2C side of the role. A missing bus or node never fails the boot. */
+esp_err_t node_link_start(void);
+/* Node: a pass this board detected, for the master. */
+void node_link_push_pass(const gate_pass_t *p);
+
+typedef struct {
+    bool online;          /* answered recently */
+    bool assigned;        /* at least one pilot is assigned to it */
+    uint8_t scanning;     /* bit per pilot it reports scanning */
+    uint32_t ok, errors;  /* polls answered / failed */
+    uint32_t last_ok_ms;  /* master clock, 0 = never */
+} node_status_t;
+/* Master: receivers 1..4 (index 0 unused). */
+void node_link_status(node_status_t out[GATE_MAX_NODES + 1]);
+/* Master: bit n-1 set when receiver n is online. */
+uint8_t node_link_online_mask(void);
+
+#ifdef __cplusplus
+}
+#endif

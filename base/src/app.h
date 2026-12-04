@@ -24,9 +24,9 @@ void app_hello(float freq_mhz, float bw_khz, int sf);
 void app_radio_error(int code);
 void app_rx_pass(uint8_t gate, uint32_t toa_ms, uint32_t sent_ms, float rssi, float snr, const PassEntry *p, int n);
 void app_rx_status(uint8_t gate, uint32_t gate_ms, float rssi, float snr, uint16_t minlap_ms, uint16_t dropped,
-                   const ll_pilot_cfg_t pilots[LL_MAX_PILOTS], bool snr_metric, uint8_t meta_rev);
+                   const ll_pilot_cfg_t pilots[LL_MAX_PILOTS], bool snr_metric, uint8_t meta_rev, uint8_t nodes);
 void app_rx_sync(uint8_t gate, uint8_t rev, uint8_t laps, uint8_t flags, uint8_t countdown, uint16_t min_lap_ms,
-                 const char names[LL_MAX_PILOTS][LL_NAME_LEN]);
+                 const char names[LL_MAX_PILOTS][LL_NAME_LEN], const uint8_t rx[LL_MAX_PILOTS]);
 void app_rx_bad();
 void app_rx_live(uint8_t gate, const uint8_t level[LL_MAX_PILOTS], const uint8_t hold[LL_MAX_PILOTS], uint8_t crossing);
 void app_rx_cal(uint8_t gate, uint8_t kind, const uint8_t lo[LL_MAX_PILOTS], const uint8_t avg[LL_MAX_PILOTS],
@@ -48,6 +48,7 @@ void radio_send_live(uint8_t gate, uint8_t secs);
 void radio_send_cal(uint8_t gate, uint8_t kind, uint8_t secs);
 void radio_send_cfg(uint8_t gate, uint8_t pilot, uint16_t freq, uint8_t enter, uint8_t exit_, bool save);
 void radio_pair(unsigned secs);
+void radio_send_rxmap(uint8_t gate, const uint8_t rx[LL_MAX_PILOTS]);
 void radio_move_net(uint8_t net, uint8_t region);
 
 // Called from web handlers (any task). Both take the engine lock.

@@ -39,7 +39,7 @@
 
   <section class="card c12">
     <div class="row" style="justify-content:space-between"><h2 style="margin:0">Pilots and thresholds</h2><span class="muted" id="gateHeard">no status heard yet</span></div>
-    <table style="margin-top:8px"><thead><tr><th>Pilot</th><th>Channel</th><th class="num">Enter <span class="u2">dB</span></th><th class="num">Exit <span class="u2">dB</span></th><th>Gate has</th><th class="num" title="highest level seen while measuring noise">Noise <span class="u2">dB</span></th><th class="num" title="highest level seen while measuring the peak">Peak <span class="u2">dB</span></th><th></th></tr></thead>
+    <table style="margin-top:8px"><thead><tr><th>Pilot</th><th title="which C5 scans this pilot: the gate itself, or a receiver node on its I2C bus">Receiver</th><th>Channel</th><th class="num">Enter <span class="u2">dB</span></th><th class="num">Exit <span class="u2">dB</span></th><th>Gate has</th><th class="num" title="highest level seen while measuring noise">Noise <span class="u2">dB</span></th><th class="num" title="highest level seen while measuring the peak">Peak <span class="u2">dB</span></th><th></th></tr></thead>
     <tbody id="prows"></tbody></table>
     <div class="row" style="margin-top:12px">
       <button id="calNoise">1. Measure noise</button>
@@ -132,10 +132,16 @@ $('#regionBtn').onclick = () => {
   if (confirm(`Move the gate and this base to ${r === 'US915' ? 'US 915 MHz' : 'EU 868 MHz'}? Use the band allowed where you fly.`)) post('/api/lora/net', { region: r });
 };
 let gateText = '';
+function rxOnline(st) {
+  const used = [...new Set((App.cfg ? App.cfg.pilots : []).map(p => p.rx || 0).filter(r => r))].sort();
+  if (!used.length && !st.nodes) return '';
+  return ' · receivers: ' + [1, 2, 3, 4].filter(r => used.includes(r) || ((st.nodes >> (r - 1)) & 1))
+    .map(r => ((st.nodes >> (r - 1)) & 1) ? `${r} <span class="tag good">online</span>` : `${r} <span class="tag" style="color:var(--bad)">not answering</span>`).join(' ');
+}
 function gateHeard() {
   const st = Object.values(App.status || {})[0];
   $('#gateHeard').innerHTML = st ? `gate ${st.gate} · heard ${ago(st.srv_t)} ago · gate clock ${fmt(st.ms)} · min lap ${st.minlap} ms · ` +
-    `<span style="${st.dropped ? 'color:var(--warn)' : ''}">${st.dropped} passes given up on</span>` : 'no status heard yet';
+    `<span style="${st.dropped ? 'color:var(--warn)' : ''}">${st.dropped} passes given up on</span>` + rxOnline(st) : 'no status heard yet';
   prows();
 }
 
@@ -159,7 +165,9 @@ function prows() {
       has = `${g.f ? g.f : 'off'}${g.f ? ` ${dbShow(g.e)}/${dbShow(g.x)}` : ''} ${ok ? '<span class="tag good">in sync</span>' : '<span class="tag" style="background:color-mix(in srgb,var(--warn) 25%,transparent);color:var(--warn)">differs</span>'}`;
     }
     const sg = sugg[p.n];
+    const rx = p.rx || 0, rxDown = rx && st && !((st.nodes >> (rx - 1)) & 1);
     return `<tr data-n="${p.n}"><td><span class="swatch" style="background:${PCOL(p.n)}"></span>${esc(p.name)}</td>
+      <td><select data-k="rx" title="${rxDown ? 'receiver ' + rx + ' is not answering the gate' : ''}" style="${rxDown ? 'color:var(--bad)' : ''}">${[0, 1, 2, 3, 4].map(r => `<option value="${r}" ${r === rx ? 'selected' : ''}>${r ? 'Receiver ' + r : 'Gate'}</option>`).join('')}</select></td>
       <td><select data-k="freq"><option value="0" ${!p.enabled ? 'selected' : ''}>off</option>${RACEBAND.map((f, i) => `<option value="${f}" ${p.enabled && f === p.freq ? 'selected' : ''}>R${i + 1} ${f}</option>`).join('')}</select></td>
       <td class="num"><input type="number" step="0.25" data-k="enter" value="${dbShow(sg ? sg[0] : p.enter)}"></td>
       <td class="num"><input type="number" step="0.25" data-k="exit" value="${dbShow(sg ? sg[1] : p.exit)}"></td>
@@ -179,6 +187,11 @@ async function sendRow(tr) {
   delete sugg[b.n];
   $('#cmsg').textContent = r.error || `P${b.n} sent, waiting for the gate to confirm`;
 }
+$('#prows').addEventListener('change', e => {
+  if (!e.target.matches('[data-k=rx]')) return;
+  const n = +e.target.closest('tr').dataset.n;
+  post('/api/pilot', { n, rx: +e.target.value }).then(r => { $('#cmsg').textContent = r.error || `P${n}: receiver sent to the gate`; e.target.blur(); });
+});
 $('#prows').addEventListener('click', e => { const tr = e.target.closest('tr'); if (tr && e.target.matches('[data-send]')) sendRow(tr); });
 $('#sendAll').onclick = async () => { for (const tr of $('#prows').children) await sendRow(tr); $('#cmsg').textContent = 'all sent, waiting for the gate to confirm'; };
 $('#saveGate').onclick = async () => { await post('/api/gate/save'); $('#cmsg').textContent = 'save requested, sent to the gate'; };

@@ -13,7 +13,7 @@
 
   <section class="card c8">
     <h2>Pilots on this gate</h2>
-    <table><thead><tr><th></th><th>Pilot</th><th class="num">Level</th><th>Freq</th><th class="num">Enter <span class="u2">dB</span></th><th class="num">Exit <span class="u2">dB</span></th><th class="num">Passes</th><th></th></tr></thead>
+    <table><thead><tr><th></th><th>Pilot</th><th class="num">Level</th><th title="which C5 scans this pilot: this gate, or a receiver node on its I2C bus">Receiver</th><th>Freq</th><th class="num">Enter <span class="u2">dB</span></th><th class="num">Exit <span class="u2">dB</span></th><th class="num">Passes</th><th></th></tr></thead>
     <tbody id="rows"></tbody></table>
     <div class="row" style="margin-top:12px">
       <button id="saveGate" title="Store pilots, thresholds and gate id in the gate's flash so it boots into the same setup">Save to gate flash</button>
@@ -34,6 +34,17 @@
   </section>
 
   <section class="card c6"><h2>Gate node</h2><div class="mono" id="gateInfo">no data</div></section>
+  <section class="card c6">
+    <h2>Receivers</h2>
+    <div class="mono" id="nodeInfo">no data</div>
+    <h2 style="margin-top:16px">This board's role</h2>
+    <div class="row">
+      <label class="field">Role<select id="roleSel"><option value="0">Master (gate with LoRa)</option><option value="1">Receiver 1</option><option value="2">Receiver 2</option><option value="3">Receiver 3</option><option value="4">Receiver 4</option></select></label>
+      <button id="roleBtn" style="align-self:end">Set role and restart</button>
+    </div>
+    <div class="muted" id="roleMsg" style="margin-top:6px"></div>
+    <div class="help">Set this once per board while it is on USB. The <b>master</b> is the board with the LoRa module; it scans the pilots set to <b>Gate</b> and polls receivers 1&ndash;4 over I2C for the rest. A <b>receiver</b> scans the pilots assigned to it in the <b>Receiver</b> column and needs no setup beyond its number.</div>
+  </section>
   <section class="card c6"><h2>LoRa</h2><div class="mono" id="loraInfo">no data</div><div class="mono muted" id="statusInfo" style="margin-top:8px"></div>
     <h2 style="margin-top:16px">Pairing</h2>
     <div class="mono ink2" id="gNet">–</div>
@@ -73,6 +84,7 @@ function pilotRows() {
     <td><button class="pilotbtn ${p.n === sel ? 'sel' : ''}" data-pick="${p.n}" style="--c:${PCOL(p.n)}">P${p.n}</button></td>
     <td>${esc(p.name)}</td>
     <td class="num mono" id="lv${p.n}">–</td>
+    <td><select data-k="rx">${[0, 1, 2, 3, 4].map(r => `<option value="${r}" ${r === (p.rx || 0) ? 'selected' : ''}>${r ? 'Receiver ' + r : 'Gate'}</option>`).join('')}</select></td>
     <td><select data-k="freq">${RACEBAND.map((f, i) => `<option value="${f}" ${f === p.freq ? 'selected' : ''}>R${i + 1} ${f}</option>`).join('')}</select>
       <label class="check"><input type="checkbox" data-k="enabled" ${p.enabled ? 'checked' : ''}>on</label></td>
     <td class="num"><input type="number" step="0.25" data-k="enter" value="${dbShow(p.enter)}"></td>
@@ -92,7 +104,7 @@ $('#rows').addEventListener('click', e => {
   }
 });
 $('#rows').addEventListener('change', e => {   // freq / enable apply immediately
-  const k = e.target.dataset.k; if (k !== 'freq' && k !== 'enabled') return;
+  const k = e.target.dataset.k; if (k !== 'freq' && k !== 'enabled' && k !== 'rx') return;
   const tr = e.target.closest('tr');
   post('/api/pilot', { n: +tr.dataset.n, [k]: k === 'enabled' ? e.target.checked : +e.target.value });
 });
@@ -111,6 +123,24 @@ function logLine(m) {
   el.appendChild(d); while (el.childElementCount > 300) el.firstChild.remove();
   if (stick) el.scrollTop = el.scrollHeight;
 }
+function nodeUi() {
+  const g = App.gate.gate;
+  if (!g) { $('#nodeInfo').textContent = 'no data (gate not on USB)'; return; }
+  if (document.activeElement !== $('#roleSel')) $('#roleSel').value = String(g.role || 0);
+  if (g.role) { $('#nodeInfo').innerHTML = `This board is <b>receiver ${g.role}</b> (I2C address 0x${(0x10 + g.role).toString(16)}). It scans what the master assigns to it.`; return; }
+  const assigned = r => (g.pilots || []).filter(p => p.rx === r && p.freq).map(p => 'P' + p.n);
+  const rows = (g.nodes || []).filter(nd => nd.assigned || nd.online).map(nd =>
+    `receiver ${nd.n}: ${nd.online ? '<span style="color:var(--good)">online</span>' : '<span style="color:var(--bad)">not answering</span>'}` +
+    ` · pilots ${assigned(nd.n).join(' ') || '–'} · polls ${nd.ok} ok, ${nd.errors} failed`);
+  $('#nodeInfo').innerHTML = `This board is the <b>master</b>; it scans ${assigned(0).join(' ') || 'no pilots'} itself.<br>` +
+    (rows.length ? rows.join('<br>') : 'No receivers on the I2C bus. Set a pilot\'s Receiver to use one.');
+}
+$('#roleBtn').onclick = async () => {
+  const r = +$('#roleSel').value;
+  if (!confirm(r ? `Make this board receiver ${r}? It restarts, stops using LoRa and waits for the master.` : 'Make this board the master? It restarts.')) return;
+  const res = await post('/api/gate/cmd', { line: r ? `ROLE NODE ${r}` : 'ROLE MASTER' });
+  $('#roleMsg').textContent = res.error || 'restarting…';
+};
 function gatePairUi(l) {
   if (!l || l.net == null) { $('#gNet').textContent = 'no LoRa report from the gate yet'; return; }
   $('#gNet').textContent = (l.net ? `network ${l.net}` : 'open network (not paired)') + ' · ' + (l.region === 'US915' ? 'US 915 MHz' : 'EU 868 MHz') +
@@ -136,6 +166,7 @@ function infoCards() {
   $('#gateInfo').innerHTML = g ? `gate id ${g.id} · min lap ${g.min_lap_ms} ms<br>USB ${esc(d.gate || '–')}<br>` +
     g.pilots.filter(p => p.freq).map(p => `P${p.n} ${p.freq} MHz  enter ${dbShow(p.enter)} ${levelShort()} (code ${p.enter})  exit ${dbShow(p.exit)} (code ${p.exit})  passes ${p.count}`).join('<br>') : 'no data (gate not on USB)';
   gatePairUi(l);
+  nodeUi();
   $('#loraInfo').innerHTML = l ? (l.up ? `radio up · ${l.freq} MHz SF${l.sf}<br>tx ${l.tx} · acked ${l.acked} · retries ${l.retries} · dropped ${l.dropped} · pending ${l.pending}<br>rx ${l.rx} · cfg received ${l.cfg_rx}<br>last uplink as seen by base: ${l.rssi} dBm / ${l.snr} dB SNR`
     : `<span style="color:var(--bad)">radio NOT up</span> (RadioLib error ${l.err}). Check the Wio-SX1262 module on the XIAO C5 and the pin map in gate/src/gate/board_pins.h.`) : 'no data';
   const st = Object.values(App.status);

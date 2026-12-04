@@ -14,6 +14,7 @@ extern "C" {
 #include "link.h"
 }
 #include "lora_link.h"
+#include "node_link.h"
 
 /* ---- RF profile: frequency and bandwidth come from the region (lap_link.h) ---- */
 #ifndef LORA_SF
@@ -262,6 +263,7 @@ static void send_status() {
     for (unsigned n = 1; n <= LL_MAX_PILOTS; n++) gate_get_pilot(n, &s.pilot[n - 1]);
     s.flags = gate_metric_is_snr() ? LL_STATUS_SNR : 0;
     s.meta_rev = gate_meta_rev();
+    s.nodes = node_link_online_mask();
     s.sent_ms = now_ms();
     last_status_ms = s.sent_ms;
     transmit(&s, sizeof(s));
@@ -378,6 +380,15 @@ static void handle_rx() {
                 uint8_t secs = q.secs > 60 ? 60 : q.secs;  // a few % of the duty-cycle budget: keep it short
                 live_until_ms = secs ? (now_ms() + secs * 1000u) | 1 : 0;
             }
+        } else if (buf[0] == LL_MAGIC_RXMAP && len == sizeof(ll_rxmap_pkt_t) && buf[1] == LL_VERSION) {
+            ll_rxmap_pkt_t q;
+            memcpy(&q, buf, sizeof(q));
+            if (q.gate_id == gate_id() || q.gate_id == 0xFF) {
+                for (unsigned n = 1; n <= LL_MAX_PILOTS; n++) gate_set_rx(n, q.rx[n - 1]);
+                cfg_ack_seq = q.seq;
+                cfg_ack_pending = true;
+                status_now = true;
+            }
         } else if (buf[0] == LL_MAGIC_NET && len == sizeof(ll_net_pkt_t) && buf[1] == LL_VERSION) {
             ll_net_pkt_t q;
             memcpy(&q, buf, sizeof(q));
@@ -429,6 +440,7 @@ static void send_sync() {
         char nm[LL_NAME_LEN + 1];
         gate_get_name(n, nm);
         memcpy(y.name[n - 1], nm, LL_NAME_LEN);
+        y.rx[n - 1] = gate_get_rx(n);
     }
     transmit(&y, sizeof(y));
 }

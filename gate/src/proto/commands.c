@@ -31,6 +31,8 @@
 #include "gate.h"
 #include "gate_io.h"
 #include "lora_link.h"
+#include "node_link.h"
+#include "esp_system.h"
 
 /* Multi-part replies are assembled here and queued as one item: the scanner
  * task queues frames concurrently, and a frame landing between the pieces of
@@ -222,8 +224,9 @@ static bool gate_allowed(const char *line) {
                                         "METRICS RSSI", "METRICS SNR", "METRICS?", "GAIN?", "GAIN HARDWARE",
                                         "FILTER AUTO", "MODE GROUP", "MODE SINGLE", "CONFIG SAVE",
                                         "CONFIG RESET", "RECAL", "LEVELFILTER MEDIAN", "LEVELFILTER EMA",
-                                        "LEVELFILTER?", "PHYIDLE?", "GPIO?", "GATE?", "GATE RESET", "GATE SAVE", "LORA?", "STREAM?"};
-    static const char *const prefix[] = {"GAIN MANUAL ", "FFT ", "FILTER ", "IQCORR ", "PHYIDLE ", "THROTTLE ", "GPIO ", "PILOT ", "THRESH ", "NAME ", "RACESET ", "GATE ", "STREAM ", "SIMPASS ", "LORA "};
+                                        "LEVELFILTER?", "PHYIDLE?", "GPIO?", "GATE?", "GATE RESET", "GATE SAVE", "LORA?", "STREAM?",
+                                        "ROLE?", "NODES?", "ROLE MASTER"};
+    static const char *const prefix[] = {"GAIN MANUAL ", "FFT ", "FILTER ", "IQCORR ", "PHYIDLE ", "THROTTLE ", "GPIO ", "PILOT ", "THRESH ", "NAME ", "RACESET ", "GATE ", "STREAM ", "SIMPASS ", "LORA ", "ROLE NODE ", "RX "};
     for (unsigned j = 0; j < sizeof(exact) / sizeof(exact[0]); j++)
         if (!strcmp(line, exact[j])) return true;
     for (unsigned j = 0; j < sizeof(prefix) / sizeof(prefix[0]); j++)
@@ -312,12 +315,27 @@ static bool parse_channels(char *args, const profile_t *p, scan_config_t *c) {
 
 /* ---- Lap-timer commands (GATE mode) ---- */
 
+/* "nodes":[...] for receivers 1..4 (master only: a node reports an empty list). */
+static void reply_nodes(void) {
+    node_status_t ns[GATE_MAX_NODES + 1];
+    node_link_status(ns);
+    uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
+    reply_add("\"nodes\":[");
+    for (unsigned n = 1; n <= GATE_MAX_NODES && !node_link_role(); n++)
+        reply_add("%s{\"n\":%u,\"online\":%d,\"assigned\":%d,\"scanning\":%u,\"ok\":%" PRIu32 ",\"errors\":%" PRIu32
+                  ",\"ago_ms\":%" PRId32 "}", n > 1 ? "," : "", n, ns[n].online, ns[n].assigned, ns[n].scanning, ns[n].ok,
+                  ns[n].errors, ns[n].last_ok_ms ? (int32_t)(now - ns[n].last_ok_ms) : -1);
+    reply_add("]");
+}
+
 static void send_gate(void) {
     gate_race_t rc;
     gate_get_race(&rc);
-    reply_add("GATE {\"id\":%u,\"min_lap_ms\":%u,\"metric\":\"%s\",\"rev\":%u,\"race\":{\"laps\":%u,\"holeshot\":%u,\"countdown\":%u},\"pilots\":[",
-              gate_id(), (unsigned)gate_min_lap_ms(), gate_metric_is_snr() ? "snr" : "rssi", gate_meta_rev(), rc.laps,
+    reply_add("GATE {\"id\":%u,\"role\":%u,\"min_lap_ms\":%u,\"metric\":\"%s\",\"rev\":%u,\"race\":{\"laps\":%u,\"holeshot\":%u,\"countdown\":%u},",
+              gate_id(), node_link_role(), (unsigned)gate_min_lap_ms(), gate_metric_is_snr() ? "snr" : "rssi", gate_meta_rev(), rc.laps,
               (rc.flags & LL_SET_HOLESHOT) ? 1u : 0u, rc.countdown);
+    reply_nodes();
+    reply_add(",\"pilots\":[");
     gate_view_t v;
     gate_view(&v);
     for (unsigned n = 1; n <= GATE_SEATS; n++) {
@@ -325,8 +343,8 @@ static void send_gate(void) {
         gate_get_pilot(n, &c);
         char nm[LL_NAME_LEN + 1];
         gate_get_name(n, nm);
-        reply_add("%s{\"n\":%u,\"name\":\"%s\",\"freq\":%u,\"enter\":%u,\"exit\":%u,\"count\":%u}", n > 1 ? "," : "", n,
-                  nm, c.freq_mhz, c.enter_at, c.exit_at, v.count[n - 1]);
+        reply_add("%s{\"n\":%u,\"name\":\"%s\",\"freq\":%u,\"enter\":%u,\"exit\":%u,\"count\":%u,\"rx\":%u}", n > 1 ? "," : "", n,
+                  nm, c.freq_mhz, c.enter_at, c.exit_at, v.count[n - 1], gate_get_rx(n));
     }
     reply_add("]}\n");
     reply_send();
@@ -383,6 +401,24 @@ static bool handle_gate(char *line) {
     } else if (sscanf(line, "SIMPASS %" SCNu32 " %c", &n, &extra) == 1 && n >= 1 && n <= GATE_SEATS) {
         gate_sim_pass(n);
         link_text("OK\n");
+    } else if (!strcmp(line, "ROLE?")) {
+        link_printf("ROLE {\"role\":%u}\n", node_link_role());
+    } else if (!strcmp(line, "NODES?")) {
+        reply_add("NODES {");
+        reply_nodes();
+        reply_add("}\n");
+        reply_send();
+    } else if (!strcmp(line, "ROLE MASTER") || (sscanf(line, "ROLE NODE %" SCNu32 " %c", &a, &extra) == 1 && a >= 1 && a <= GATE_MAX_NODES)) {
+        /* ROLE MASTER | ROLE NODE <1-4>: saved, then the board restarts into it. */
+        uint8_t r = strcmp(line, "ROLE MASTER") ? (uint8_t)a : 0;
+        esp_err_t e = node_link_save_role(r);
+        if (e != ESP_OK) { link_printf("ERR role %s\n", esp_err_to_name(e)); return true; }
+        link_printf("OK restarting as %s %u\n", r ? "node" : "master", r);
+        vTaskDelay(pdMS_TO_TICKS(200));
+        esp_restart();
+    } else if (sscanf(line, "RX %" SCNu32 " %" SCNu32 " %c", &n, &a, &extra) == 2) {
+        /* RX <pilot 1-8> <receiver 0-4>: 0 = this board. */
+        link_text(gate_set_rx(n, (uint8_t)a) ? "OK\n" : "ERR rx\n");
     } else if (!strcmp(line, "LORA?")) {
         lora_stats_t st;
         lora_link_stats(&st);

@@ -20,7 +20,7 @@
 #define DEFAULT_MIN_LAP_MS 3000
 #define NVS_NAMESPACE "gate"
 #define NVS_KEY_CFG "cfg"
-#define SAVED_VERSION 3 /* 3 adds names and race options; 2 and 1 (RSSI-scale thresholds, dropped) still load */
+#define SAVED_VERSION 4 /* 4 adds the receiver per pilot, 3 names and race options; 2 and 1 (RSSI-scale thresholds, dropped) still load */
 
 static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED; /* seats: scanner vs command task */
 /* On the heap: the median windows (~5 KB) don't fit in the C5's static RAM
@@ -38,7 +38,13 @@ static struct {
     bool have_prev;
     uint32_t prev_pass_ms;
     lap_seat_t lap;
+    /* Receiver that scans this pilot: 0 = this board, 1..4 = a receiver node on the I2C bus,
+     * whose levels arrive through gate_remote_levels (master only). */
+    uint8_t rx;
+    uint8_t ext_level, ext_hold;
+    bool ext_cross, ext_on;
 } *seat;
+static bool node_mode;  /* this board is a receiver node: settings come from the master, nothing is saved */
 static uint16_t min_lap_ms = DEFAULT_MIN_LAP_MS;
 static uint8_t id = 1;
 static QueueHandle_t passes;
@@ -57,7 +63,15 @@ typedef struct {
     ll_pilot_cfg_t pilot[GATE_SEATS];
     char name[GATE_SEATS][LL_NAME_LEN + 1];
     uint8_t laps, flags, countdown;
+    uint8_t rx[GATE_SEATS];
 } saved_t;
+typedef struct {   /* version 3 */
+    uint8_t version, gate_id;
+    uint16_t min_lap_ms;
+    ll_pilot_cfg_t pilot[GATE_SEATS];
+    char name[GATE_SEATS][LL_NAME_LEN + 1];
+    uint8_t laps, flags, countdown;
+} saved_v3_t;
 typedef struct {   /* versions 1 and 2 */
     uint8_t version, gate_id;
     uint16_t min_lap_ms;
@@ -95,7 +109,7 @@ void gate_apply_plan(scan_config_t *c) {
     for (unsigned j = 0; j < GATE_SEATS; j++) {
         snprintf(c->ch[j].name, sizeof(c->ch[j].name), "P%u", j + 1);
         uint32_t khz;
-        if (seat[j].freq_mhz && profile_from_equiv_khz(p, seat[j].freq_mhz * 1000u, &khz)) {
+        if (seat[j].freq_mhz && !seat[j].rx && profile_from_equiv_khz(p, seat[j].freq_mhz * 1000u, &khz)) {
             seat[j].mapped = true;
             c->ch[j].khz = khz;
             c->enabled |= 1u << j;
@@ -136,7 +150,8 @@ static void queue_pass(unsigned j, uint32_t pass_ms, uint8_t peak) {
     seat[j].have_prev = true;
     seat[j].prev_pass_ms = pass_ms;
     p.count = ++seat[j].count;
-    for (unsigned k = 0; k < GATE_SEATS; k++) p.lv[k] = seat[k].lap.valid ? seat[k].lap.level : 0;
+    for (unsigned k = 0; k < GATE_SEATS; k++)
+        p.lv[k] = seat[k].rx ? (seat[k].ext_on ? seat[k].ext_level : 0) : seat[k].lap.valid ? seat[k].lap.level : 0;
     for (unsigned k = 0; k < GATE_SEATS; k++)
         if (k != j && seat[k].rp > p.xl) { p.xl = seat[k].rp; p.xp = (uint8_t)(k + 1); }
     portEXIT_CRITICAL(&mux);
@@ -177,6 +192,76 @@ IRAM_ATTR void gate_feed(unsigned j, int64_t t_us, uint8_t level) {
     portEXIT_CRITICAL(&mux);
     if (pass) queue_pass(j, pass_ms, peak);
 }
+
+/* Master: one poll's worth of a remote seat's levels (hold = highest since the node's last poll). */
+void gate_remote_levels(unsigned j, uint8_t level, uint8_t hold, bool crossing, bool on) {
+    if (j >= GATE_SEATS) return;
+    portENTER_CRITICAL(&mux);
+    seat[j].ext_on = on;
+    seat[j].ext_level = on ? level : 0;
+    seat[j].ext_cross = on && crossing;
+    if (on) {
+        if (hold < level) hold = level;
+        if (hold > seat[j].ext_hold) seat[j].ext_hold = hold;
+        uint8_t decay = seat[j].rp >> 2;  /* polls are ~50 ms apart: decay faster than per scan */
+        seat[j].rp = hold >= seat[j].rp ? hold : (uint8_t)(seat[j].rp - (decay ? decay : 1));
+        if (cal_on && level) {
+            if (level < seat[j].cal_lo) seat[j].cal_lo = level;
+            if (hold > seat[j].cal_hi) seat[j].cal_hi = hold;
+            seat[j].cal_sum += level;
+            seat[j].cal_n++;
+        }
+    }
+    portEXIT_CRITICAL(&mux);
+}
+
+/* Master: a pass a receiver node detected, already on this board's clock. */
+void gate_remote_pass(unsigned j, uint32_t pass_ms, uint8_t peak) {
+    if (j >= GATE_SEATS) return;
+    portENTER_CRITICAL(&mux);
+    bool pass = !seat[j].have_prev || (int32_t)(pass_ms - seat[j].prev_pass_ms) >= (int32_t)min_lap_ms;
+    portEXIT_CRITICAL(&mux);
+    if (pass) queue_pass(j, pass_ms, peak);
+}
+
+uint8_t gate_get_rx(unsigned pilot) { return pilot >= 1 && pilot <= GATE_SEATS ? seat[pilot - 1].rx : 0; }
+
+bool gate_set_rx(unsigned pilot, uint8_t rx) {
+    if (pilot < 1 || pilot > GATE_SEATS || rx > GATE_MAX_NODES) return false;
+    unsigned j = pilot - 1;
+    portENTER_CRITICAL(&mux);
+    bool changed = seat[j].rx != rx;
+    if (changed) {
+        seat[j].rx = rx;
+        seat[j].ext_on = false;
+        seat[j].ext_level = seat[j].ext_hold = 0;
+        lap_reset(&seat[j].lap);
+        seat[j].last_us = 0;
+        meta_rev++;
+    }
+    portEXIT_CRITICAL(&mux);
+    if (changed) {
+        dirty_ms = now_ms() | 1;
+        scan_config_t c;
+        scanner_get_config(&c);
+        gate_apply_plan(&c);
+        scanner_set_config(&c);
+    }
+    return true;
+}
+
+void gate_set_node_mode(void) {
+    node_mode = true;
+    /* Scan nothing until the master sends this node its pilots. */
+    portENTER_CRITICAL(&mux);
+    for (unsigned j = 0; j < GATE_SEATS; j++) {
+        seat[j].freq_mhz = 0;
+        seat[j].rx = 0;
+    }
+    portEXIT_CRITICAL(&mux);
+}
+
+bool gate_is_node(void) { return node_mode; }
 
 void gate_cal_start(void) {
     portENTER_CRITICAL(&mux);
@@ -268,14 +353,22 @@ void gate_view(gate_view_t *v) {
     memset(v, 0, sizeof(*v));
     portENTER_CRITICAL(&mux);
     for (unsigned j = 0; j < GATE_SEATS; j++) {
-        v->level[j] = seat[j].lap.valid ? seat[j].lap.level : 0;
-        v->hold[j] = seat[j].hold > v->level[j] ? seat[j].hold : v->level[j];
-        seat[j].hold = 0;
+        if (seat[j].rx) {  /* scanned by a receiver node */
+            v->level[j] = seat[j].ext_level;
+            v->hold[j] = seat[j].ext_hold > v->level[j] ? seat[j].ext_hold : v->level[j];
+            seat[j].ext_hold = 0;
+            if (seat[j].ext_cross) v->crossing |= 1u << j;
+            if (seat[j].ext_on && seat[j].freq_mhz) v->enabled |= 1u << j;
+        } else {
+            v->level[j] = seat[j].lap.valid ? seat[j].lap.level : 0;
+            v->hold[j] = seat[j].hold > v->level[j] ? seat[j].hold : v->level[j];
+            seat[j].hold = 0;
+            if (seat[j].lap.crossing) v->crossing |= 1u << j;
+            if (seat[j].mapped) v->enabled |= 1u << j;
+        }
         v->enter[j] = seat[j].lap.enter_at;
         v->exit[j] = seat[j].lap.exit_at;
         v->count[j] = seat[j].count;
-        if (seat[j].lap.crossing) v->crossing |= 1u << j;
-        if (seat[j].mapped) v->enabled |= 1u << j;
     }
     portEXIT_CRITICAL(&mux);
 }
@@ -345,6 +438,7 @@ void gate_set_race(const gate_race_t *in) {
 uint8_t gate_meta_rev(void) { return meta_rev; }
 
 void gate_autosave_tick(void) {
+    if (node_mode) return;  /* a node's settings belong to the master */
     uint32_t d = dirty_ms;
     if (d && (uint32_t)(now_ms() - d) > 2000) {
         dirty_ms = 0;
@@ -361,6 +455,8 @@ esp_err_t gate_save(void) {
     s.laps = race_opts.laps;
     s.flags = race_opts.flags;
     s.countdown = race_opts.countdown;
+    for (unsigned j = 0; j < GATE_SEATS; j++) s.rx[j] = seat[j].rx;
+    if (node_mode) return ESP_OK;
     nvs_handle_t h;
     esp_err_t e = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h);
     if (e != ESP_OK) return e;
@@ -384,6 +480,9 @@ void gate_load(void) {
         if (len == sizeof(saved_t)) {
             memcpy(&s, raw, sizeof(s));
             ok = s.version == SAVED_VERSION;
+        } else if (len == sizeof(saved_v3_t)) {  /* version 3: every pilot on this board */
+            memcpy(&s, raw, sizeof(saved_v3_t));
+            ok = s.version == 3;
         } else if (len == sizeof(saved_v2_t)) {  /* versions 1 and 2: no names or race options yet */
             memcpy(&s, raw, sizeof(saved_v2_t));
             ok = s.version == 1 || s.version == 2;
@@ -400,7 +499,9 @@ void gate_load(void) {
             seat[j].lap.enter_at = c->enter_at;
             seat[j].lap.exit_at = c->exit_at;
         }
-        if (s.version == SAVED_VERSION) {
+        if (s.version == SAVED_VERSION)
+            for (unsigned j = 0; j < GATE_SEATS; j++) seat[j].rx = s.rx[j] <= GATE_MAX_NODES ? s.rx[j] : 0;
+        if (s.version >= 3) {
             for (unsigned j = 0; j < GATE_SEATS; j++) {
                 s.name[j][LL_NAME_LEN] = 0;
                 if (s.name[j][0]) memcpy(names[j], s.name[j], LL_NAME_LEN + 1);

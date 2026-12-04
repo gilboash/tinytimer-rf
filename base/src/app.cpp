@@ -16,6 +16,7 @@ struct PilotCfg {
     uint16_t freq;
     bool enabled;
     uint8_t enter, exit;
+    uint8_t rx;  // receiver that scans this pilot: 0 = the gate, 1..4 = a receiver node
 };
 struct Settings {
     uint8_t laps = 20;       // the page keeps its own per-device target; kept for symmetry with the Mac server
@@ -59,6 +60,7 @@ struct GateStatus {
     uint16_t minlap = 0, dropped = 0;
     bool snr_metric = false;
     ll_pilot_cfg_t pilots[LL_MAX_PILOTS];
+    uint8_t nodes = 0;  // bit n-1: receiver node n answers the gate
     double srv_t = 0;
 };
 
@@ -107,7 +109,8 @@ static std::vector<CfgReq> cfg_q;
 // Settings live in the gate's flash. What this base shows is adopted from what the gate reports; an
 // edit made here is protected from being overwritten by a stale report for a few seconds.
 static const uint32_t ADOPT_HOLDOFF_MS = 20000;
-static uint32_t edit_ms[8], name_edit_ms[8], set_edit_ms;
+static uint32_t edit_ms[8], name_edit_ms[8], set_edit_ms, rx_edit_ms;
+static bool rxmap_pending;
 static int synced_rev = -1;
 static uint32_t sync_asked_ms;
 static bool want_sync;
@@ -168,6 +171,7 @@ static void cfg_to_json(JsonObject o) {
         p["enabled"] = pilots[i].enabled;
         p["enter"] = pilots[i].enter;
         p["exit"] = pilots[i].exit;
+        p["rx"] = pilots[i].rx;
     }
     JsonObject s = o["settings"].to<JsonObject>();
     s["laps"] = cfg.laps;
@@ -200,6 +204,7 @@ static void load_cfg() {
         c.enabled = p["enabled"] | c.enabled;
         c.enter = p["enter"] | c.enter;
         c.exit = p["exit"] | c.exit;
+        c.rx = constrain(p["rx"] | 0, 0, 4);
     }
     if ((d["v"] | 1) < 2)
         for (PilotCfg &c : pilots) { c.enter = 64; c.exit = 32; }  // old thresholds were RSSI codes
@@ -287,6 +292,7 @@ static void gate_status_to_json(JsonObject o, const GateStatus &g) {
         p["e"] = g.pilots[i].enter_at;
         p["x"] = g.pilots[i].exit_at;
     }
+    o["nodes"] = g.nodes;
     o["srv_t"] = g.srv_t;
 }
 
@@ -577,7 +583,7 @@ void app_rx_pass(uint8_t gate, uint32_t toa_ms, uint32_t sent_ms, float rssi, fl
 }
 
 void app_rx_status(uint8_t gate, uint32_t gate_ms, float rssi, float snr, uint16_t minlap, uint16_t dropped,
-                   const ll_pilot_cfg_t pilots_in[LL_MAX_PILOTS], bool snr_metric, uint8_t meta_rev) {
+                   const ll_pilot_cfg_t pilots_in[LL_MAX_PILOTS], bool snr_metric, uint8_t meta_rev, uint8_t nodes) {
     Lock l;
     double now = mono();
     base.status_pkts++;
@@ -593,6 +599,7 @@ void app_rx_status(uint8_t gate, uint32_t gate_ms, float rssi, float snr, uint16
     gstat.snr_metric = snr_metric;
     g_snr = snr_metric;
     memcpy(gstat.pilots, pilots_in, sizeof(gstat.pilots));
+    gstat.nodes = nodes;
     gstat.srv_t = now;
     bool changed = false;
     for (int i = 0; i < 8; i++) {
@@ -623,9 +630,12 @@ void app_rx_status(uint8_t gate, uint32_t gate_ms, float rssi, float snr, uint16
 }
 
 void app_rx_sync(uint8_t gate, uint8_t rev, uint8_t laps, uint8_t flags, uint8_t countdown, uint16_t min_lap_ms,
-                 const char names_in[8][LL_NAME_LEN]) {
+                 const char names_in[8][LL_NAME_LEN], const uint8_t rx_in[8]) {
     Lock l;
     bool changed = false;
+    if (!just_edited(rx_edit_ms))
+        for (int i = 0; i < 8; i++)
+            if (rx_in[i] <= 4 && pilots[i].rx != rx_in[i]) { pilots[i].rx = rx_in[i]; changed = true; }
     for (int i = 0; i < 8; i++) {
         if (just_edited(name_edit_ms[i])) continue;
         char nm[LL_NAME_LEN + 1];
@@ -765,6 +775,17 @@ void app_loop() {
     }
     if (have_live) radio_send_live(lreq.gate, lreq.secs);
     if (have_cal) radio_send_cal(creq.gate, creq.kind, creq.secs);
+    uint8_t rxmap[8];
+    bool have_rxmap = false;
+    {
+        Lock l;
+        if (rxmap_pending) {
+            rxmap_pending = false;
+            have_rxmap = true;
+            for (int i = 0; i < 8; i++) rxmap[i] = pilots[i].rx;
+        }
+    }
+    if (have_rxmap) radio_send_rxmap(gate_id(), rxmap);
     NetReq netr;
     bool have_net = false;
     {
@@ -827,6 +848,11 @@ int app_post(const String &path, JsonDocument &body, String &resp) {
             if (nm[0] && strcmp(nm, p.name)) { strlcpy(p.name, nm, sizeof(p.name)); name_changed = true; }
         }
         if (body["color"].is<const char *>()) strlcpy(p.color, body["color"], sizeof(p.color));
+        if (!body["rx"].isNull()) {
+            int rx = body["rx"].as<int>();
+            if (rx < 0 || rx > 4) { resp = "{\"error\":\"receiver 0-4\"}"; return 400; }
+            if (p.rx != rx) { p.rx = rx; rx_edit_ms = millis() | 1; rxmap_pending = true; }
+        }
         if (!body["freq"].isNull() && p.freq != body["freq"].as<int>()) { p.freq = body["freq"].as<int>(); cfg_changed = true; }
         if (!body["enabled"].isNull() && p.enabled != body["enabled"].as<bool>()) { p.enabled = body["enabled"].as<bool>(); cfg_changed = true; }
         if (!body["enter"].isNull() && p.enter != body["enter"].as<int>()) { p.enter = body["enter"].as<int>(); cfg_changed = true; }
