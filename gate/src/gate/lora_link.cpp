@@ -538,6 +538,7 @@ static void lora_task(void *) {
             last_live_ms = now;
             send_live();
         }
+        node_link_master_tick();  /* the receivers on the I2C bus (node_link.h) */
         vTaskDelay(pdMS_TO_TICKS(2));
     }
 }

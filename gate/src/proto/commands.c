@@ -16,6 +16,7 @@
 #include "esp_app_desc.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "esp_heap_caps.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -225,7 +226,7 @@ static bool gate_allowed(const char *line) {
                                         "FILTER AUTO", "MODE GROUP", "MODE SINGLE", "CONFIG SAVE",
                                         "CONFIG RESET", "RECAL", "LEVELFILTER MEDIAN", "LEVELFILTER EMA",
                                         "LEVELFILTER?", "PHYIDLE?", "GPIO?", "GATE?", "GATE RESET", "GATE SAVE", "LORA?", "STREAM?",
-                                        "ROLE?", "NODES?", "ROLE MASTER"};
+                                        "ROLE?", "NODES?", "ROLE MASTER", "NODES SCAN", "NODES SWAP", "NODES LINES", "STACKS?"};
     static const char *const prefix[] = {"GAIN MANUAL ", "FFT ", "FILTER ", "IQCORR ", "PHYIDLE ", "THROTTLE ", "GPIO ", "PILOT ", "THRESH ", "NAME ", "RACESET ", "GATE ", "STREAM ", "SIMPASS ", "LORA ", "ROLE NODE ", "RX "};
     for (unsigned j = 0; j < sizeof(exact) / sizeof(exact[0]); j++)
         if (!strcmp(line, exact[j])) return true;
@@ -401,6 +402,22 @@ static bool handle_gate(char *line) {
     } else if (sscanf(line, "SIMPASS %" SCNu32 " %c", &n, &extra) == 1 && n >= 1 && n <= GATE_SEATS) {
         gate_sim_pass(n);
         link_text("OK\n");
+    } else if (!strcmp(line, "NODES LINES")) {
+        node_link_lines();
+    } else if (!strcmp(line, "NODES SWAP")) {
+        node_link_swap();
+    } else if (!strcmp(line, "NODES SCAN")) {
+        node_link_scan();
+    } else if (!strcmp(line, "STACKS?")) {  /* bytes of stack never used, per task; and the heap */
+        static const char *const names[] = {"cmd", "link", "gate_io", "lora", "scan", "nodes", "node", "IDLE", "esp_timer", "sys_evt", "wifi"};
+        reply_add("STACKS {\"heap\":%u,\"largest\":%u,\"min_heap\":%u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
+                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT), (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT));
+        for (unsigned k = 0; k < sizeof(names) / sizeof(names[0]); k++) {
+            TaskHandle_t h = xTaskGetHandle(names[k]);
+            if (h) reply_add(",\"%s\":%u", names[k], (unsigned)uxTaskGetStackHighWaterMark(h));
+        }
+        reply_add("}\n");
+        reply_send();
     } else if (!strcmp(line, "ROLE?")) {
         link_printf("ROLE {\"role\":%u}\n", node_link_role());
     } else if (!strcmp(line, "NODES?")) {

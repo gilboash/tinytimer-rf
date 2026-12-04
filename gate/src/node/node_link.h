@@ -21,6 +21,8 @@ esp_err_t node_link_save_role(uint8_t role);
 uint8_t node_link_role(void);
 /* Start the I2C side of the role. A missing bus or node never fails the boot. */
 esp_err_t node_link_start(void);
+/* Master: poll the next receiver if it is due (called from the LoRa task's loop). */
+void node_link_master_tick(void);
 /* Node: a pass this board detected, for the master. */
 void node_link_push_pass(const gate_pass_t *p);
 
@@ -33,6 +35,12 @@ typedef struct {
 } node_status_t;
 /* Master: receivers 1..4 (index 0 unused). */
 void node_link_status(node_status_t out[GATE_MAX_NODES + 1]);
+/* Master: print the I2C line levels and every address that answers (NODES SCAN). */
+void node_link_scan(void);
+/* Master: swap SDA and SCL (NODES SWAP), to test a cable wired the other way round. */
+void node_link_swap(void);
+/* Master: weak pull-down test of both lines (NODES LINES): 1 = something else pulls it up. */
+void node_link_lines(void);
 /* Master: bit n-1 set when receiver n is online. */
 uint8_t node_link_online_mask(void);
 

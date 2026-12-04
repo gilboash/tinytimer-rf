@@ -92,6 +92,8 @@ void app_main(void) {
     else BOOT_CHECK(lora_link_init());
     gate_io_start();
     BOOT_CHECK(scanner_init());
-    BOOT_CHECK(node_link_start());
     commands_task_start(); /* silent from here on until a host speaks (commands.c) */
+    /* After the command task: its 6 KB stack needs one contiguous block, and the I2C driver's
+     * small allocations would split what is left. */
+    BOOT_CHECK(node_link_start());
 }

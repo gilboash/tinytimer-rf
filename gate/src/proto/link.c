@@ -49,7 +49,7 @@ void link_init(void) {
     usb_serial_jtag_driver_config_t cfg = {.tx_buffer_size = LINK_USB_TX_BYTES, .rx_buffer_size = 1024};
     ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&cfg));
     queue = xRingbufferCreate(LINK_QUEUE_BYTES, RINGBUF_TYPE_NOSPLIT);
-    xTaskCreatePinnedToCore(link_task, "link", 4096, NULL, 5, NULL, portNUM_PROCESSORS - 1);
+    xTaskCreatePinnedToCore(link_task, "link", 2560, /* uses ~0.4 KB (STACKS?) */ NULL, 5, NULL, portNUM_PROCESSORS - 1);
 }
 
 size_t link_capacity(void) { return xRingbufferGetMaxItemSize(queue); }

@@ -1,6 +1,8 @@
 /* GPL-3.0-or-later. */
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
+#include "driver/gpio.h"
 #include "driver/i2c_master.h"
 #include "driver/i2c_slave.h"
 #include "esp_attr.h"
@@ -13,6 +15,7 @@
 #include "link.h"
 #include "node_link.h"
 #include "node_proto.h"
+#include "lora_link.h"
 
 /* XIAO ESP32-C5 pins. The master's D0-D4 and D8-D10 belong to the LoRa module. D6 is the
  * UART TX pin the boot ROM prints its log on: as SCL that is harmless (no START without SDA
@@ -179,6 +182,7 @@ typedef struct {
 } peer_t;
 
 static i2c_master_bus_handle_t bus;
+static bool swapped;  /* SDA on D6, SCL on D7: wired the other way round (NODES SWAP) */
 static peer_t *peers;  /* [GATE_MAX_NODES + 1], heap (the C5's static RAM is nearly full) */
 static portMUX_TYPE smux = portMUX_INITIALIZER_UNLOCKED;
 
@@ -247,22 +251,118 @@ static void poll_node(unsigned n, uint8_t *req_id) {
     portEXIT_CRITICAL(&smux);
 }
 
-static void master_task(void *arg) {
+/* One receiver slot per call, each slot POLL_MS / GATE_MAX_NODES apart, so every receiver is
+ * polled every POLL_MS and a call blocks for one transaction at most (~10 ms). Runs from the
+ * LoRa task's loop: the master has no heap left for a task of its own. */
+void node_link_master_tick(void) {
+    static uint8_t req_id, slot;
+    static uint32_t cycle, next_ms;
+    if (!peers || !bus) return;
+    uint32_t now = now_ms();
+    if ((int32_t)(now - next_ms) < 0) return;
+    next_ms = now + POLL_MS / GATE_MAX_NODES;
+    slot = slot % GATE_MAX_NODES + 1;
+    if (slot == 1) cycle++;
+    bool assigned = false;
+    for (unsigned p = 1; p <= GATE_SEATS; p++)
+        if (gate_get_rx(p) == slot) assigned = true;
+    peers[slot].st.assigned = assigned;
+    if (assigned || cycle % PROBE_EVERY == slot) poll_node(slot, &req_id);
+}
+
+static void master_task(void *arg) {  /* only when the LoRa task is not running */
     (void)arg;
-    uint8_t req_id = 0;
-    uint32_t cycle = 0;
-    TickType_t last = xTaskGetTickCount();
     for (;;) {
-        cycle++;
-        for (unsigned n = 1; n <= GATE_MAX_NODES; n++) {
-            bool assigned = false;
-            for (unsigned p = 1; p <= GATE_SEATS; p++)
-                if (gate_get_rx(p) == n) assigned = true;
-            peers[n].st.assigned = assigned;
-            if (assigned || cycle % PROBE_EVERY == n) poll_node(n, &req_id);
-        }
-        vTaskDelayUntil(&last, pdMS_TO_TICKS(POLL_MS));
+        node_link_master_tick();
+        vTaskDelay(pdMS_TO_TICKS(2));
     }
+}
+
+static esp_err_t master_open(void) {
+    i2c_master_bus_config_t bc = {
+        .i2c_port = I2C_NUM_0,
+        .sda_io_num = swapped ? MASTER_SCL : MASTER_SDA,
+        .scl_io_num = swapped ? MASTER_SDA : MASTER_SCL,
+        .clk_source = I2C_CLK_SRC_DEFAULT,
+        .glitch_ignore_cnt = 7,
+    };
+    bc.flags.enable_internal_pullup = 1;
+    esp_err_t e = i2c_new_master_bus(&bc, &bus);
+    if (e != ESP_OK) {
+        bus = NULL;
+        return e;
+    }
+    for (unsigned n = 1; n <= GATE_MAX_NODES; n++) {
+        i2c_device_config_t dc = {
+            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+            .device_address = NW_ADDR_BASE + n,
+            .scl_speed_hz = BUS_HZ,
+            .scl_wait_us = 20000, /* the node stretches SCL while it builds its answer */
+        };
+        i2c_master_bus_add_device(bus, &dc, &peers[n].dev);
+    }
+    return ESP_OK;
+}
+
+/* Master: swap SDA and SCL (diagnostic for a cable wired the other way round). */
+void node_link_swap(void) {
+    if (!peers) return;
+    i2c_master_bus_handle_t b = bus;
+    bus = NULL;  /* the LoRa task's tick skips from now on; the wait lets a poll in flight finish */
+    vTaskDelay(pdMS_TO_TICKS(60));
+    if (b) {
+        for (unsigned n = 1; n <= GATE_MAX_NODES; n++)
+            if (peers[n].dev) i2c_master_bus_rm_device(peers[n].dev);
+        i2c_del_master_bus(b);
+    }
+    swapped = !swapped;
+    esp_err_t e = master_open();
+    link_printf("SWAP {\"sda\":\"%s\",\"scl\":\"%s\",\"ok\":%d}\n", swapped ? "D6" : "D7", swapped ? "D7" : "D6", e == ESP_OK);
+}
+
+/* Master: is anything else pulling the lines up? Release the bus, pull each line down weakly
+ * and read it: a powered receiver's pull-ups win (reads 1), an open wire reads 0. */
+void node_link_lines(void) {
+    if (!peers) return;
+    i2c_master_bus_handle_t b = bus;
+    bus = NULL;
+    vTaskDelay(pdMS_TO_TICKS(60));
+    if (b) {
+        for (unsigned n = 1; n <= GATE_MAX_NODES; n++)
+            if (peers[n].dev) i2c_master_bus_rm_device(peers[n].dev);
+        i2c_del_master_bus(b);
+    }
+    int lv[2][3];
+    const int pins[2] = {MASTER_SDA, MASTER_SCL};
+    for (int k = 0; k < 2; k++) {
+        gpio_reset_pin(pins[k]);
+        gpio_set_direction(pins[k], GPIO_MODE_INPUT);
+        gpio_set_pull_mode(pins[k], GPIO_PULLDOWN_ONLY);
+        vTaskDelay(pdMS_TO_TICKS(5));
+        lv[k][0] = gpio_get_level(pins[k]);
+        gpio_set_pull_mode(pins[k], GPIO_PULLUP_ONLY);
+        vTaskDelay(pdMS_TO_TICKS(5));
+        lv[k][1] = gpio_get_level(pins[k]);
+        gpio_set_pull_mode(pins[k], GPIO_FLOATING);
+        vTaskDelay(pdMS_TO_TICKS(5));
+        lv[k][2] = gpio_get_level(pins[k]);
+    }
+    master_open();
+    link_printf("LINES {\"D7\":{\"pulldown\":%d,\"pullup\":%d,\"float\":%d},\"D6\":{\"pulldown\":%d,\"pullup\":%d,\"float\":%d}}\n",
+                lv[0][0], lv[0][1], lv[0][2], lv[1][0], lv[1][1], lv[1][2]);
+}
+
+/* Master: the I2C lines' levels now (both should idle high) and the addresses that answer. */
+void node_link_scan(void) {
+    if (!bus) { link_text("SCAN {\"err\":\"no i2c master\"}\n"); return; }
+    int sda = gpio_get_level(swapped ? MASTER_SCL : MASTER_SDA), scl = gpio_get_level(swapped ? MASTER_SDA : MASTER_SCL);
+    char found[96];
+    size_t n = 0;
+    found[0] = 0;
+    for (uint16_t a = 0x08; a < 0x78; a++)
+        if (i2c_master_probe(bus, a, 20) == ESP_OK)
+            n += (size_t)snprintf(found + n, sizeof(found) - n, "%s\"0x%02x\"", n ? "," : "", a);
+    link_printf("SCAN {\"sda\":%d,\"scl\":%d,\"found\":[%s]}\n", sda, scl, found);
 }
 
 void node_link_status(node_status_t out[GATE_MAX_NODES + 1]) {
@@ -300,28 +400,13 @@ esp_err_t node_link_start(void) {
     }
     peers = calloc(GATE_MAX_NODES + 1, sizeof(peer_t));
     if (!peers) return ESP_ERR_NO_MEM;
-    i2c_master_bus_config_t bc = {
-        .i2c_port = I2C_NUM_0,
-        .sda_io_num = MASTER_SDA,
-        .scl_io_num = MASTER_SCL,
-        .clk_source = I2C_CLK_SRC_DEFAULT,
-        .glitch_ignore_cnt = 7,
-    };
-    bc.flags.enable_internal_pullup = 1;
-    esp_err_t e = i2c_new_master_bus(&bc, &bus);
+    esp_err_t e = master_open();
     if (e != ESP_OK) {
         link_printf("NODE {\"err\":\"i2c master %s\"}\n", esp_err_to_name(e));
         return ESP_OK;
     }
-    for (unsigned n = 1; n <= GATE_MAX_NODES; n++) {
-        i2c_device_config_t dc = {
-            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-            .device_address = NW_ADDR_BASE + n,
-            .scl_speed_hz = BUS_HZ,
-            .scl_wait_us = 20000, /* the node stretches SCL while it builds its answer */
-        };
-        i2c_master_bus_add_device(bus, &dc, &peers[n].dev);
-    }
-    xTaskCreate(master_task, "nodes", 4096, NULL, 5, NULL);
+    lora_stats_t ls;
+    lora_link_stats(&ls);
+    if (!ls.up) xTaskCreate(master_task, "nodes", 3072, NULL, 5, NULL);  /* else lora_task ticks it */
     return ESP_OK;
 }
