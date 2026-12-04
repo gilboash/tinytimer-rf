@@ -39,7 +39,7 @@ void node_link_status(node_status_t out[GATE_MAX_NODES + 1]);
 void node_link_scan(void);
 /* Master: swap SDA and SCL (NODES SWAP), to test a cable wired the other way round. */
 void node_link_swap(void);
-/* Master: weak pull-down test of both lines (NODES LINES): 1 = something else pulls it up. */
+/* Master: rise-time test of both lines (NODES LINES): fast = a powered board pulls it up. */
 void node_link_lines(void);
 /* Master: bit n-1 set when receiver n is online. */
 uint8_t node_link_online_mask(void);

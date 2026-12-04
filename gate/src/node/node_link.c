@@ -7,6 +7,7 @@
 #include "driver/i2c_slave.h"
 #include "esp_attr.h"
 #include "esp_random.h"
+#include "esp_rom_sys.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -320,8 +321,22 @@ void node_link_swap(void) {
     link_printf("SWAP {\"sda\":\"%s\",\"scl\":\"%s\",\"ok\":%d}\n", swapped ? "D6" : "D7", swapped ? "D7" : "D6", e == ESP_OK);
 }
 
-/* Master: is anything else pulling the lines up? Release the bus, pull each line down weakly
- * and read it: a powered receiver's pull-ups win (reads 1), an open wire reads 0. */
+/* Master: is a powered receiver on each wire? Release the bus, drive the line low, let go with
+ * no pull on this side and time the rise: a receiver's pull-up brings it high within
+ * microseconds, an open wire stays low (nothing charges it). -1 = still low after 2 ms. */
+static int rise_us(int pin) {
+    gpio_reset_pin(pin);
+    gpio_set_pull_mode(pin, GPIO_FLOATING);
+    gpio_set_direction(pin, GPIO_MODE_INPUT_OUTPUT);
+    gpio_set_level(pin, 0);
+    esp_rom_delay_us(200);
+    int64_t t0 = esp_timer_get_time();
+    gpio_set_direction(pin, GPIO_MODE_INPUT);
+    while (esp_timer_get_time() - t0 < 2000)
+        if (gpio_get_level(pin)) return (int)(esp_timer_get_time() - t0);
+    return -1;
+}
+
 void node_link_lines(void) {
     if (!peers) return;
     i2c_master_bus_handle_t b = bus;
@@ -332,24 +347,18 @@ void node_link_lines(void) {
             if (peers[n].dev) i2c_master_bus_rm_device(peers[n].dev);
         i2c_del_master_bus(b);
     }
-    int lv[2][3];
-    const int pins[2] = {MASTER_SDA, MASTER_SCL};
-    for (int k = 0; k < 2; k++) {
-        gpio_reset_pin(pins[k]);
-        gpio_set_direction(pins[k], GPIO_MODE_INPUT);
-        gpio_set_pull_mode(pins[k], GPIO_PULLDOWN_ONLY);
-        vTaskDelay(pdMS_TO_TICKS(5));
-        lv[k][0] = gpio_get_level(pins[k]);
-        gpio_set_pull_mode(pins[k], GPIO_PULLUP_ONLY);
-        vTaskDelay(pdMS_TO_TICKS(5));
-        lv[k][1] = gpio_get_level(pins[k]);
-        gpio_set_pull_mode(pins[k], GPIO_FLOATING);
-        vTaskDelay(pdMS_TO_TICKS(5));
-        lv[k][2] = gpio_get_level(pins[k]);
+    int r[2][3];
+    for (int k = 0; k < 3; k++) {
+        r[0][k] = rise_us(MASTER_SDA);
+        r[1][k] = rise_us(MASTER_SCL);
     }
+    /* Control: D5 (GPIO24) is unused on the master (the LoRa module leaves it free): an open pin. */
+    int ctl = rise_us(24);
+    gpio_reset_pin(24);
     master_open();
-    link_printf("LINES {\"D7\":{\"pulldown\":%d,\"pullup\":%d,\"float\":%d},\"D6\":{\"pulldown\":%d,\"pullup\":%d,\"float\":%d}}\n",
-                lv[0][0], lv[0][1], lv[0][2], lv[1][0], lv[1][1], lv[1][2]);
+    link_printf("LINES {\"D7_rise_us\":[%d,%d,%d],\"D6_rise_us\":[%d,%d,%d],\"open_pin_D5_rise_us\":%d,"
+                "\"note\":\"fast = a powered board pulls it up, -1 = nothing on it\"}\n",
+                r[0][0], r[0][1], r[0][2], r[1][0], r[1][1], r[1][2], ctl);
 }
 
 /* Master: the I2C lines' levels now (both should idle high) and the addresses that answer. */
