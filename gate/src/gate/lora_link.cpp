@@ -613,7 +613,8 @@ extern "C" void lora_link_net(lora_net_t *n) {
     n->net = net_id;
     n->region = region;
     uint32_t u = pair_until_ms, now = now_ms();
-    n->pair_left_s = u && (int32_t)(u - now) > 0 ? (u - now + 999) / 1000 : 0;
+    /* Once joined the window only answers repeats of that offer: show it as closed. */
+    n->pair_left_s = !joined && u && (int32_t)(u - now) > 0 ? (u - now + 999) / 1000 : 0;
 }
 
 extern "C" void lora_link_set_net(uint8_t net, uint8_t reg) {

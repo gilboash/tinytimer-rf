@@ -121,7 +121,7 @@ class App:
                            "cfg_tx": 0, "cfg_tx_fail": 0, "errors": [],
                            # pairing, as the base reports it (hello / net / paired / moved)
                            "net": None, "region": None, "pair_s": 0, "other_net": 0, "paired_gate": None,
-                           "moved": None, "moving": False}
+                           "moved": None, "moving": False, "pair_until": 0}
         self.link = []  # [t, rssi, snr, kind] per packet the base heard
         self.cal = {}   # "noise"/"peak" -> last calibration the gate sent over LoRa
         self.edit_t = {}      # (kind, n) -> time of the last local edit, see adopt()
@@ -299,7 +299,10 @@ class App:
 
     def base_view(self):
         d = self.devices.get("base")
-        return dict(self.base_state, port=d["port"] if d else None, srv_t=time.time())
+        v = dict(self.base_state, port=d["port"] if d else None, srv_t=time.time())
+        # the base only reports the pairing countdown when asked: count it down here
+        v["pair_s"] = max(0, int(v.pop("pair_until") - time.time() + 0.999))
+        return v
 
     def base_line(self, line):
         try:
@@ -317,14 +320,14 @@ class App:
         self.term("base", line)
         if ev == "hello":
             bs["hello"] = d
-            for k in ("net", "region", "pair_s", "other_net"):
+            for k in ("net", "region", "other_net"):
                 if k in d:
                     bs[k] = d[k]
         elif ev == "net":
             bs["net"], bs["region"] = d.get("net"), d.get("region")
             self.send_dev("base", "INFO")  # the pairing countdown and counters come with the hello
         elif ev == "paired":
-            bs["paired_gate"], bs["pair_s"] = d.get("gate"), 0
+            bs["paired_gate"], bs["pair_until"] = d.get("gate"), 0
         elif ev == "moved":
             bs["moved"], bs["moving"] = bool(d.get("ok")), False
         elif ev == "pass":
@@ -792,6 +795,7 @@ def make_handler(app):
             elif path == "/api/lora/pair":
                 secs = max(0, min(300, int(body.get("secs", 60))))
                 app.base_state["paired_gate"] = None
+                app.base_state["pair_until"] = time.time() + secs if secs else 0
                 if not app.send_dev("base", f"PAIR {secs}"):
                     return self._send(409, {"error": "no base on USB"})
             elif path == "/api/lora/net":
@@ -802,7 +806,7 @@ def make_handler(app):
                     return self._send(400, {"error": "net 0-254, region EU868 or US915"})
                 if not app.send_dev("base", f"NET {net} {region}"):
                     return self._send(409, {"error": "no base on USB"})
-                bs["moved"], bs["moving"] = None, True
+                bs["moved"], bs["moving"], bs["pair_until"] = None, True, 0
                 app.hub.publish({"type": "base", "d": app.base_view()})
             elif path == "/api/gate/save":
                 app.send_dev("gate", "GATE SAVE")
