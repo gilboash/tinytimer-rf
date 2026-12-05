@@ -5,19 +5,20 @@ C5 receivers and the STEMMA QT 5-port hub.
 
 ![preview](out/preview.png)
 
-- **A long, narrow box, about 105 × 40 × 30 mm.** The boards stand in one row with all four USB-C ports out
+- **A long, narrow box, about 105 × 40 × 27 mm.** The boards stand in one row with all four USB-C ports out
   through the front wall. Raised dots above each opening give the receiver number (one dot is the gate).
-- **The hub hangs under the lid**, held in a frame by two snap lips, right above receivers 2–4. They are low, so
-  every hub cable runs a few centimetres straight up; the gate's tall stack stays to the left of the hub.
-- **Holding the boards:** each board slides in USB-C first against the front wall and sits on two rails (clear of
-  the edge pins and solder joints), between two fins. A receiver's back edge clicks under the hook of a small
-  springy post (push the post back to take it out). The gate sits higher, so the LoRa module's header pins under
-  its C5 clear the floor, and a rib on the lid presses its stack down.
+- **The hub sits on a balcony** right above receivers 2–4: four pillars stand in the gaps beside receiver 3,
+  each with a peg into one of the hub's corner mounting holes, and four tubes on the lid press the corners down.
+  The plugs face up, so every hub cable runs a few centimetres from the hub down to its board.
+- **Holding the boards:** each board slides in USB-C first against the front wall, between two fins. A receiver
+  stands on its header pins and two rails between the pin rows, and its back edge clicks under the hook of a
+  small springy post (push the post back to take it out). The gate's stack sits on low rails and a rib on the
+  lid presses it down.
 - **Antenna outputs:** four **SMA bulkhead** holes in the back wall, one behind each C5 for its 5.8 GHz antenna,
   and one at the back of the left wall, behind the gate, for the **LoRa** antenna, so the LoRa antenna points
-  away from the 5.8 GHz ones. Each hole is 6.5 mm with a flat (D-type bulkhead connectors can't turn) and a raised
-  seat inside for the nut. With `SMA_FLAT = 0` it is round, and a U.FL plug with its lead passes through it too,
-  if you'd rather run the existing flat antennas outside.
+  away from the 5.8 GHz ones. Each hole is a round 6.5 mm (your SMA thread measured 6.35) with a raised seat inside for the
+  nut; a U.FL plug with its lead passes through it too, if you'd rather run the existing flat antennas outside.
+  For D-cut bulkheads set `SMA_FLAT` to the width across the flat, so they can't turn.
 - The lid closes with four **M2 × 6 mm** self-tapping screws: two at the front corners, two between the back SMA
   connectors.
 
@@ -40,14 +41,15 @@ then `python3 case/gate_case.py`):
 | Parameter | Default | What to measure |
 |---|---|---|
 | `BOARD_W`, `BOARD_L` | 17.8, 21.0 mm (measured) | the C5 board outline, without the USB-C socket |
-| `GATE_RAIL_H` | 3.0 mm | how far the header pins stick out under the gate's C5, plus a little |
-| `GATE_STACK_TOP` | 14.5 mm (measured) | the gate stack: underside of the C5 to the top of the LoRa module |
-| `GATE_PINS` | 6.0 mm (measured) | header pins sticking out of the top of the stack; 0 if you trim them (the box gets 6 mm lower) |
-| `RX_TOP` | 3.8 mm | a receiver: underside of its PCB to the top of its shield can |
+| `GATE_STACK_TOP` | 14.5 mm (measured) | the whole gate stack, C5 + LoRa, pins included |
+| `RX_PINS` | 8.5 mm (measured) | header (plastic + pins) under a receiver; 0 if it has none. Cutting them off lowers the box ~6 mm |
+| `RX_TOP` | 4.5 mm | a receiver: underside of its PCB to the top of its shield can |
 | `HUB_W`, `HUB_D`, `HUB_T` | 25.6, 17.8, 1.6 mm (outline measured) | the hub board outline and thickness |
-| `HUB_DROP` | 8.0 mm | from the hub's PCB down to the lowest point of its plugs with cables bent, as it hangs |
+| `HUB_HOLE_INSET`, `HUB_HOLE_D` | 2.5, 2.5 mm | the hub's corner mounting holes: centre from the edges, diameter |
+| `HUB_PLUGS` | 5.0 mm | height of a plug with its cable, above the hub's PCB |
 | `USB_CENTER_ABOVE_PCB` | 2.6 mm | underside of the PCB to the middle of the USB-C socket |
-| `SMA_HOLE_D`, `SMA_FLAT` | 6.5, 5.9 mm | your SMA bulkhead's thread and the width across its flat (0 if it has none) |
+| `GATE_USB_ABOVE` | 2.6 mm | the gate: bottom of the whole stack to the middle of its USB-C (more if the C5 is not the bottom board) |
+| `SMA_HOLE_D`, `SMA_FLAT` | 6.5, 0 mm (thread measured 6.35) | your SMA bulkhead's thread and the width across its flat (0 if it has none) |
 
 ## Printing
 
@@ -62,7 +64,7 @@ then `python3 case/gate_case.py`):
    four back connectors go to the C5s in front of them, the side one to the LoRa module.
 3. Put the boards in, USB-C first against the front wall: the gate on the left (one dot), then receivers 2, 3, 4,
    each pressed down at its back edge until it clicks under its hook.
-4. Snap the hub into the frame under the lid and plug in the cables.
-5. Turn the lid over onto the box (the hub ends up above receivers 2–4) and screw it on.
+4. Put the hub on its balcony (its corner holes over the pegs, plugs up) and plug in the cables.
+5. Put the lid on (its tubes land on the hub's corners) and screw it on.
 6. Screw the antennas on outside and point the 5.8 GHz ones the same way. Only the gate's USB-C carries power in
    use (see the warnings in the main README).
