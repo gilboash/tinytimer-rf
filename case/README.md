@@ -5,7 +5,7 @@ C5 receivers and the STEMMA QT 5-port hub.
 
 ![preview](out/preview.png)
 
-- **A long, narrow box, about 105 × 40 × 23 mm.** The boards stand in one row with all four USB-C ports out
+- **A long, narrow box, about 105 × 40 × 30 mm.** The boards stand in one row with all four USB-C ports out
   through the front wall. Raised dots above each opening give the receiver number (one dot is the gate).
 - **The hub hangs under the lid**, held in a frame by two snap lips, right above receivers 2–4. They are low, so
   every hub cable runs a few centimetres straight up; the gate's tall stack stays to the left of the hub.
@@ -39,12 +39,13 @@ then `python3 case/gate_case.py`):
 
 | Parameter | Default | What to measure |
 |---|---|---|
-| `BOARD_W`, `BOARD_L` | 17.8, 21.0 mm | the C5 board outline |
+| `BOARD_W`, `BOARD_L` | 17.8, 21.0 mm (measured) | the C5 board outline, without the USB-C socket |
 | `GATE_RAIL_H` | 3.0 mm | how far the header pins stick out under the gate's C5, plus a little |
-| `GATE_STACK_TOP` | 13.0 mm | the gate stack: underside of the C5 to the top of the LoRa module |
+| `GATE_STACK_TOP` | 14.5 mm (measured) | the gate stack: underside of the C5 to the top of the LoRa module |
+| `GATE_PINS` | 6.0 mm (measured) | header pins sticking out of the top of the stack; 0 if you trim them (the box gets 6 mm lower) |
 | `RX_TOP` | 3.8 mm | a receiver: underside of its PCB to the top of its shield can |
-| `HUB_W`, `HUB_D`, `HUB_T` | 25.6, 17.8, 1.6 mm | the hub board outline and thickness |
-| `HUB_DROP` | 11.0 mm | from the hub's PCB down to the lowest point of its plugs with cables bent, as it hangs |
+| `HUB_W`, `HUB_D`, `HUB_T` | 25.6, 17.8, 1.6 mm (outline measured) | the hub board outline and thickness |
+| `HUB_DROP` | 8.0 mm | from the hub's PCB down to the lowest point of its plugs with cables bent, as it hangs |
 | `USB_CENTER_ABOVE_PCB` | 2.6 mm | underside of the PCB to the middle of the USB-C socket |
 | `SMA_HOLE_D`, `SMA_FLAT` | 6.5, 5.9 mm | your SMA bulkhead's thread and the width across its flat (0 if it has none) |
 

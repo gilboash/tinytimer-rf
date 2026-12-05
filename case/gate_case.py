@@ -28,8 +28,8 @@ FLOOR = 2.0
 LID = 2.0
 CORNER_R = 3.0          # outside corner radius
 
-BOARD_W = 17.8          # XIAO ESP32-C5 outline
-BOARD_L = 21.0          # USB edge to the far edge
+BOARD_W = 17.8          # XIAO ESP32-C5 outline (measured 17.8 x 21; the USB-C socket sticks out ~2 mm more,
+BOARD_L = 21.0          # into its opening in the front wall)
 PCB_T = 1.0
 FIT = 0.5               # clearance around each board (total, per axis)
 GAP = 4.0               # between neighbouring board pockets
@@ -40,7 +40,8 @@ SIDE_MARGIN = 8.0       # between the outer pockets and the side walls (room for
 RAIL_H = 1.5            # receiver: floor to the underside of its PCB
 GATE_RAIL_H = 3.0       # gate: floor to the underside of the C5 (clears header pin stubs)
 RX_TOP = 3.8            # receiver: PCB underside to the top of its tallest part (shield can, USB-C)
-GATE_STACK_TOP = 13.0   # gate: C5 underside to the top of the LoRa module on top
+GATE_STACK_TOP = 14.5   # gate: C5 underside to the top of the LoRa module on top (measured 12.5-14.5)
+GATE_PINS = 6.0         # header pins sticking out above the stack (measured ~6); 0 if you trim them
 HOOK = 0.8              # how far a receiver's clip reaches over the back edge of its PCB
 
 # USB-C: the opening fits the plug's moulded body, centred on the receptacle.
@@ -55,7 +56,8 @@ HUB_D = 17.8
 HUB_T = 1.6
 HUB_FIT = 0.6
 HUB_FRAME_T = 1.2
-HUB_DROP = 11.0         # lid underside down to the lowest point of the hub's plugs and cable bends
+HUB_DROP = 8.0          # lid underside down to the lowest point of the hub's plugs (side-entry, cables leave
+                        # sideways through the frame's openings)
 RX_CLEAR = 2.0          # kept free between that and the receivers' tops
 
 # Antenna outputs: SMA bulkhead holes. The flat stops a D-type bulkhead from turning; SMA_FLAT = 0
@@ -79,7 +81,7 @@ POCKET_W = BOARD_W + FIT
 POCKET_L = BOARD_L + FIT
 INNER_W = 2 * SIDE_MARGIN + N_BOARDS * POCKET_W + (N_BOARDS - 1) * GAP
 INNER_D = POCKET_L + SMA_ZONE
-INNER_H = max(GATE_RAIL_H + GATE_STACK_TOP + HEADROOM, RAIL_H + RX_TOP + RX_CLEAR + HUB_DROP)
+INNER_H = max(GATE_RAIL_H + GATE_STACK_TOP + GATE_PINS + HEADROOM, RAIL_H + RX_TOP + RX_CLEAR + HUB_DROP)
 OUT_W, OUT_D = INNER_W + 2 * WALL, INNER_D + 2 * WALL
 BASE_H = FLOOR + INNER_H
 
@@ -247,6 +249,9 @@ def ghosts():
         parts.append(box(x0, WALL + FIT / 2, z0, BOARD_W, BOARD_L, PCB_T))
         parts.append(box(x0 + 2, WALL + 3, z0 + PCB_T, BOARD_W - 4, BOARD_L - 6, h - PCB_T if i == 0 else 2.6))
         parts.append(box(x0 + BOARD_W / 2 - 4.5, WALL - 0.8, z0 + PCB_T, 9, 7.5, 3.2))
+        if i == 0 and GATE_PINS:   # the two rows of header pins above the stack
+            for px in (x0 + 1.3, x0 + BOARD_W - 1.9):
+                parts.append(box(px, WALL + 2, z0 + GATE_STACK_TOP, 0.6, BOARD_L - 4, GATE_PINS))
     # the hub as it hangs under the closed lid: PCB at the top, plugs pointing down
     hx, hy, fw, fd = hub_rect()
     ztop = FLOOR + INNER_H
