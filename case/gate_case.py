@@ -1,0 +1,311 @@
+"""Gate case for the receiver array: the gate (receiver 1, XIAO ESP32-C5 with the Wio-SX1262 LoRa
+module stacked on top), up to three more XIAO ESP32-C5 receivers, and a STEMMA QT 5-port hub.
+
+All four USB-C ports face out through the front wall; the hub sits right behind the middle of the
+row so every hub cable is a few centimetres long. The lid presses each board down onto its rails.
+
+    python3 -m pip install manifold3d numpy matplotlib
+    python3 case/gate_case.py            # writes case/out/gate_case_base.stl, _lid.stl, preview.png
+
+Every size is a parameter below. MEASURE YOUR PARTS with calipers before printing: board outline,
+the gate stack's height, how far the header pins stick out under the gate's C5, and the hub.
+Coordinates: x across the front (left to right), y from the front wall to the back, z up.
+GPL-3.0-or-later.
+"""
+import os
+import struct
+
+import numpy as np
+from manifold3d import Manifold
+
+# ----------------------------------------------------------------------------- parameters --
+N_BOARDS = 4            # the gate + up to 3 receivers (pockets left to right: R1 gate, R2, R3, R4)
+WALL = 2.0              # side walls
+FLOOR = 2.0
+LID = 2.0
+CORNER_R = 3.0          # outside corner radius
+
+BOARD_W = 17.8          # XIAO ESP32-C5 outline
+BOARD_L = 21.0          # USB edge to the far edge
+PCB_T = 1.0
+FIT = 0.5               # clearance around each board (total, per axis)
+GAP = 4.0               # between neighbouring board pockets
+SIDE_MARGIN = 8.0       # between the outer pockets and the side walls (room for the lid screw bosses)
+
+# Board heights. A receiver sits on rails that clear the solder joints under it. The gate's C5 has
+# the LoRa module's header pins sticking out underneath, so it sits higher.
+RAIL_H = 1.5            # receiver: floor to the underside of its PCB
+GATE_RAIL_H = 3.0       # gate: floor to the underside of the C5 (clears header pin stubs)
+RX_TOP = 3.8            # receiver: PCB underside to the top of its tallest part (shield can, USB-C)
+GATE_STACK_TOP = 13.0   # gate: C5 underside to the top of the LoRa module on top
+
+# USB-C: the opening fits the plug's moulded body, centred on the receptacle.
+USB_CENTER_ABOVE_PCB = PCB_T + 1.6   # receptacle centre above the PCB underside
+USB_OPEN_W = 12.0
+USB_OPEN_H = 7.0
+USB_OPEN_R = 2.0
+
+# STEMMA QT 5-port hub (Adafruit 5625). It drops into a low frame; the lid holds it.
+HUB_W = 25.6
+HUB_D = 17.8
+HUB_FIT = 0.6
+HUB_FRAME_H = 3.0
+HUB_FRAME_T = 1.2
+CABLE_GAP = 7.0         # between the back of the boards and the hub frame (cables bend here)
+BACK_MARGIN = 5.0       # behind the hub
+HEADROOM = 4.0          # above the gate stack, under the lid (cables, the LoRa U.FL lead)
+
+SCREW_PILOT = 1.8       # M2 self-tapping screws into the corner bosses
+SCREW_CLEAR = 2.4
+BOSS_R = 3.0
+LIP = 1.6               # the lid's locating lip
+LIP_FIT = 0.25
+
+# ------------------------------------------------------------------------------- derived ----
+POCKET_W = BOARD_W + FIT
+POCKET_L = BOARD_L + FIT
+INNER_W = 2 * SIDE_MARGIN + N_BOARDS * POCKET_W + (N_BOARDS - 1) * GAP
+INNER_D = POCKET_L + CABLE_GAP + HUB_D + HUB_FIT + 2 * HUB_FRAME_T + BACK_MARGIN
+INNER_H = GATE_RAIL_H + GATE_STACK_TOP + HEADROOM
+OUT_W, OUT_D = INNER_W + 2 * WALL, INNER_D + 2 * WALL
+BASE_H = FLOOR + INNER_H
+
+
+def box(x, y, z, sx, sy, sz):
+    return Manifold.cube([sx, sy, sz]).translate([x, y, z])
+
+
+def cyl(x, y, z, r, h, seg=48):
+    return Manifold.cylinder(h, r, r, seg).translate([x, y, z])
+
+
+def rounded_box(x, y, z, sx, sy, sz, r):
+    r = min(r, sx / 2, sy / 2)
+    pts = [(x + r, y + r), (x + sx - r, y + r), (x + r, y + sy - r), (x + sx - r, y + sy - r)]
+    return Manifold.batch_hull([cyl(px, py, z, r, sz) for px, py in pts])
+
+
+def union(parts):
+    out = parts[0]
+    for p in parts[1:]:
+        out = out + p
+    return out
+
+
+def pocket_x(i):
+    """Left edge of board pocket i (inside the walls, in outer coordinates)."""
+    return WALL + SIDE_MARGIN + i * (POCKET_W + GAP)
+
+
+def boss_xy():
+    o = WALL + BOSS_R
+    return [(o, o), (OUT_W - o, o), (o, OUT_D - o), (OUT_W - o, OUT_D - o)]
+
+
+# ---------------------------------------------------------------------------------- base ----
+def base():
+    shell = rounded_box(0, 0, 0, OUT_W, OUT_D, BASE_H, CORNER_R)
+    cavity = rounded_box(WALL, WALL, FLOOR, INNER_W, INNER_D, BASE_H, max(CORNER_R - WALL, 0.5))
+    b = shell - cavity
+    adds, cuts = [], []
+    y0 = WALL  # boards start against the front wall
+    for i in range(N_BOARDS):
+        x0 = pocket_x(i)
+        rail = GATE_RAIL_H if i == 0 else RAIL_H
+        # two rails under the middle of the board, clear of the castellated edge pins
+        for rx in (x0 + 3.5, x0 + POCKET_W - 3.5 - 1.6):
+            adds.append(box(rx, y0, FLOOR, 1.6, POCKET_L, rail))
+        # a stop behind the board's centre, and two short fins locating it at the front
+        adds.append(box(x0 + POCKET_W / 2 - 1.5, y0 + POCKET_L, FLOOR, 3.0, 1.6, rail + PCB_T + 2.0))
+        for fx in (x0 - 1.2, x0 + POCKET_W):
+            adds.append(box(fx, y0, FLOOR, 1.2, 2.5, rail + PCB_T + 1.5))
+        # USB-C opening through the front wall, centred on the receptacle
+        zc = FLOOR + rail + USB_CENTER_ABOVE_PCB
+        cuts.append(usb_cut(x0 + POCKET_W / 2, zc))
+        # receiver number as raised dots above the opening (1 dot = receiver 1, the gate)
+        for k in range(i + 1):
+            dx = (k - i / 2) * 2.6
+            adds.append(Manifold.sphere(0.9, 24).translate([x0 + POCKET_W / 2 + dx, 0, zc + USB_OPEN_H / 2 + 2.6]))
+    # hub frame, centred behind the row
+    hx = WALL + INNER_W / 2 - (HUB_W + HUB_FIT) / 2 - HUB_FRAME_T
+    hy = WALL + POCKET_L + CABLE_GAP
+    fw, fd = HUB_W + HUB_FIT + 2 * HUB_FRAME_T, HUB_D + HUB_FIT + 2 * HUB_FRAME_T
+    frame = box(hx, hy, FLOOR, fw, fd, HUB_FRAME_H) - box(hx + HUB_FRAME_T, hy + HUB_FRAME_T, FLOOR - 0.1, fw - 2 * HUB_FRAME_T, fd - 2 * HUB_FRAME_T, HUB_FRAME_H + 1)
+    # openings in the frame's long sides for the hub's cables
+    frame = frame - box(hx + 4, hy - 1, FLOOR + 1.0, fw - 8, fd + 2, HUB_FRAME_H)
+    adds.append(frame)
+    # corner bosses for the lid screws (stop LIP below the rim, where the lid's lip ends)
+    for bx, by in boss_xy():
+        adds.append(cyl(bx, by, FLOOR, BOSS_R, INNER_H - LIP - 0.2))
+        cuts.append(cyl(bx, by, FLOOR + 2, SCREW_PILOT / 2, INNER_H))
+    b = union([b] + adds)
+    for c in cuts:
+        b = b - c
+    return b
+
+
+def usb_cut(xc, zc):
+    """A rounded rectangle prism through the front wall (y from -1 to WALL + 1)."""
+    w, h, r = USB_OPEN_W, USB_OPEN_H, USB_OPEN_R
+    pts = [(xc - w / 2 + r, zc - h / 2 + r), (xc + w / 2 - r, zc - h / 2 + r),
+           (xc - w / 2 + r, zc + h / 2 - r), (xc + w / 2 - r, zc + h / 2 - r)]
+    rods = [Manifold.cylinder(WALL + 2, r, r, 32).rotate([-90, 0, 0]).translate([px, -1, pz]) for px, pz in pts]
+    return Manifold.batch_hull(rods)
+
+
+# ----------------------------------------------------------------------------------- lid ----
+def lid():
+    """Printed upside down: the plate on the bed, the lip and pressing ribs pointing up."""
+    plate = rounded_box(0, 0, 0, OUT_W, OUT_D, LID, CORNER_R)
+    lw, ld = INNER_W - 2 * LIP_FIT, INNER_D - 2 * LIP_FIT
+    lip = rounded_box(WALL + LIP_FIT, WALL + LIP_FIT, LID, lw, ld, LIP, max(CORNER_R - WALL, 0.5)) \
+        - rounded_box(WALL + LIP_FIT + 1.2, WALL + LIP_FIT + 1.2, LID - 0.1, lw - 2.4, ld - 2.4, LIP + 1, 0.5)
+    l = plate + lip
+    adds, cuts = [], []
+    for bx, by in boss_xy():
+        cuts.append(cyl(bx, by, -1, SCREW_CLEAR / 2, LID + 2))
+        cuts.append(Manifold.cylinder(1.2, 2.3, SCREW_CLEAR / 2, 32).translate([bx, by, -0.01]))  # countersink
+        # the lip is cut away around the bosses
+        cuts.append(cyl(bx, by, LID - 0.1, BOSS_R + 0.6, LIP + 1))
+    for i in range(N_BOARDS):
+        x0 = pocket_x(i)
+        rail = GATE_RAIL_H if i == 0 else RAIL_H
+        top = rail + (GATE_STACK_TOP if i == 0 else RX_TOP)   # above the floor
+        rib_len = INNER_H - top                                 # from the lid down to the part's top
+        # a rib across the middle of the board's back half, pressing it onto its rails
+        adds.append(box(x0 + POCKET_W / 2 - 5, WALL + POCKET_L * 0.55, LID, 10, 1.4, rib_len))
+        # vent slots over each board
+        for k in range(3):
+            cuts.append(box(x0 + 3, WALL + 5 + k * 4.5, -1, POCKET_W - 6, 1.8, LID + 2))
+    # the hub: two short ribs keep it in its frame
+    hx = WALL + INNER_W / 2
+    hy = WALL + POCKET_L + CABLE_GAP + HUB_FRAME_T
+    hub_rib = INNER_H - (HUB_FRAME_H + 0.2)
+    for dx in (-HUB_W / 2 + 1.5, HUB_W / 2 - 3):
+        adds.append(box(hx + dx, hy + HUB_D / 2 - 4, LID, 1.5, 8, hub_rib))
+    l = union([l] + adds)
+    for c in cuts:
+        l = l - c
+    return l
+
+
+# ------------------------------------------------------------------------------- output -----
+def write_stl(m, path):
+    mesh = m.to_mesh()
+    v = np.asarray(mesh.vert_properties)[:, :3]
+    t = np.asarray(mesh.tri_verts)
+    with open(path, "wb") as f:
+        f.write(b"tinytimer gate case".ljust(80, b" "))
+        f.write(struct.pack("<I", len(t)))
+        for a, b_, c in t:
+            p0, p1, p2 = v[a], v[b_], v[c]
+            n = np.cross(p1 - p0, p2 - p0)
+            ln = np.linalg.norm(n)
+            n = n / ln if ln else n
+            f.write(struct.pack("<12fH", *n, *p0, *p1, *p2, 0))
+
+
+def ghosts():
+    """Stand-ins for the boards and the hub, for the preview only (not printed)."""
+    parts = []
+    for i in range(N_BOARDS):
+        x0 = pocket_x(i) + FIT / 2
+        z0 = FLOOR + (GATE_RAIL_H if i == 0 else RAIL_H)
+        h = GATE_STACK_TOP if i == 0 else RX_TOP
+        parts.append(box(x0, WALL + FIT / 2, z0, BOARD_W, BOARD_L, PCB_T))                 # PCB
+        parts.append(box(x0 + 2, WALL + 3, z0 + PCB_T, BOARD_W - 4, BOARD_L - 6, h - PCB_T if i == 0 else 2.6))
+        parts.append(box(x0 + BOARD_W / 2 - 4.5, WALL - 0.8, z0 + PCB_T, 9, 7.5, 3.2))    # USB-C
+    hx = WALL + INNER_W / 2 - HUB_W / 2
+    hy = WALL + POCKET_L + CABLE_GAP + HUB_FRAME_T + HUB_FIT / 2
+    parts.append(box(hx, hy, FLOOR, HUB_W, HUB_D, 1.6))
+    for k in range(5):
+        parts.append(box(hx + 1.5 + k * (HUB_W - 7) / 4, hy + HUB_D / 2 - 3, FLOOR + 1.6, 4, 6, 3))
+    return union(parts)
+
+
+def render(items, elev, azim, size=(640, 420)):
+    """A small z-buffer renderer: items = [(manifold, rgb)]. Returns an RGB image array."""
+    W, H = size
+    a, e = np.radians(azim), np.radians(elev)
+    rz = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+    rx = np.array([[1, 0, 0], [0, np.cos(e), -np.sin(e)], [0, np.sin(e), np.cos(e)]])
+    R = rx @ rz
+    meshes = []
+    for m, rgb in items:
+        mesh = m.to_mesh()
+        v = np.asarray(mesh.vert_properties)[:, :3] @ R.T
+        meshes.append((v, np.asarray(mesh.tri_verts), np.array(rgb)))
+    allv = np.concatenate([v for v, _, _ in meshes])
+    lo, hi = allv.min(0), allv.max(0)
+    scale = 0.92 * min(W / (hi[0] - lo[0]), H / (hi[2] - lo[2]))
+    img = np.ones((H, W, 3))
+    zb = np.full((H, W), np.inf)
+    light = np.array([0.4, -0.6, 0.7]); light /= np.linalg.norm(light)
+    for v, t, rgb in meshes:
+        px = (v[:, 0] - (lo[0] + hi[0]) / 2) * scale + W / 2
+        py = H / 2 - (v[:, 2] - (lo[2] + hi[2]) / 2) * scale
+        depth = v[:, 1]
+        for tri in t:
+            p0, p1, p2 = v[tri]
+            n = np.cross(p1 - p0, p2 - p0)
+            ln = np.linalg.norm(n)
+            if ln == 0:
+                continue
+            n /= ln
+            if n[1] > 0:  # facing away (camera looks along +y)
+                continue
+            shade = 0.35 + 0.65 * abs(n @ light)
+            xs, ys, ds = px[tri], py[tri], depth[tri]
+            x0, x1 = max(int(xs.min()), 0), min(int(xs.max()) + 1, W - 1)
+            y0, y1 = max(int(ys.min()), 0), min(int(ys.max()) + 1, H - 1)
+            if x1 < x0 or y1 < y0:
+                continue
+            gx, gy = np.meshgrid(np.arange(x0, x1 + 1) + 0.5, np.arange(y0, y1 + 1) + 0.5)
+            d = (ys[1] - ys[2]) * (xs[0] - xs[2]) + (xs[2] - xs[1]) * (ys[0] - ys[2])
+            if abs(d) < 1e-9:
+                continue
+            w0 = ((ys[1] - ys[2]) * (gx - xs[2]) + (xs[2] - xs[1]) * (gy - ys[2])) / d
+            w1 = ((ys[2] - ys[0]) * (gx - xs[2]) + (xs[0] - xs[2]) * (gy - ys[2])) / d
+            w2 = 1 - w0 - w1
+            inside = (w0 >= -1e-6) & (w1 >= -1e-6) & (w2 >= -1e-6)
+            if not inside.any():
+                continue
+            z = w0 * ds[0] + w1 * ds[1] + w2 * ds[2]
+            sub = zb[y0:y1 + 1, x0:x1 + 1]
+            upd = inside & (z < sub)
+            sub[upd] = z[upd]
+            img[y0:y1 + 1, x0:x1 + 1][upd] = rgb * shade
+    return img
+
+
+def preview(path):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    b, l, g = base(), lid(), ghosts()
+    red, grey, green = (0.86, 0.33, 0.28), (0.82, 0.82, 0.78), (0.2, 0.55, 0.35)
+    views = [
+        ("base with boards and hub (from above)", [(b, red), (g, green)], 70, -10),
+        ("base, empty (from above)", [(b, red)], 62, -15),
+        ("front: four USB-C openings", [(b, red), (g, green)], 4, 0),
+        ("lid, underside up (print this way)", [(l, grey)], 50, -25),
+    ]
+    fig, axs = plt.subplots(2, 2, figsize=(13, 8.5), dpi=100)
+    for ax, (title, items, el, az) in zip(axs.flat, views):
+        ax.imshow(render(items, el, az))
+        ax.set_title(title)
+        ax.axis("off")
+    fig.suptitle(f"tinytimer gate case: {OUT_W:.0f} x {OUT_D:.0f} x {BASE_H + LID:.0f} mm  (green = boards and hub, not printed)")
+    fig.tight_layout()
+    fig.savefig(path)
+
+
+if __name__ == "__main__":
+    out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "out")
+    os.makedirs(out, exist_ok=True)
+    b, l = base(), lid()
+    write_stl(b, os.path.join(out, "gate_case_base.stl"))
+    write_stl(l, os.path.join(out, "gate_case_lid.stl"))
+    preview(os.path.join(out, "preview.png"))
+    print(f"outside {OUT_W:.1f} x {OUT_D:.1f} x {BASE_H + LID:.1f} mm (base {BASE_H:.1f} + lid {LID})")
+    print(f"base volume {b.volume() / 1000:.1f} cm3, lid {l.volume() / 1000:.1f} cm3; written to {out}")
