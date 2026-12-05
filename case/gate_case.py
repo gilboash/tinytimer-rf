@@ -52,8 +52,18 @@ HUB_FIT = 0.6
 HUB_FRAME_H = 3.0
 HUB_FRAME_T = 1.2
 CABLE_GAP = 7.0         # between the back of the boards and the hub frame (cables bend here)
-BACK_MARGIN = 5.0       # behind the hub
+BACK_MARGIN = 11.0      # behind the hub: room for the SMA connectors' bodies and nuts
 HEADROOM = 4.0          # above the gate stack, under the lid (cables, the LoRa U.FL lead)
+
+# Antenna outputs: SMA bulkhead holes. Four in the back wall (one behind each C5, for its 5.8 GHz
+# antenna) and one in the left wall (beside the gate, for the LoRa antenna). The flat stops a
+# D-type bulkhead from turning; SMA_FLAT = 0 gives a round hole (a U.FL plug also passes through).
+SMA_HOLE_D = 6.5
+SMA_FLAT = 5.9          # width across the flat; 0 = round
+SMA_Z = 13.0            # hole centre above the floor (clears the hub and its cables)
+SMA_RING_R = 6.5        # raised seat for the nut, inside
+SMA_RING_T = 1.0
+LORA_SMA_Y = None       # None = middle of the left wall
 
 SCREW_PILOT = 1.8       # M2 self-tapping screws into the corner bosses
 SCREW_CLEAR = 2.4
@@ -138,10 +148,28 @@ def base():
     for bx, by in boss_xy():
         adds.append(cyl(bx, by, FLOOR, BOSS_R, INNER_H - LIP - 0.2))
         cuts.append(cyl(bx, by, FLOOR + 2, SCREW_PILOT / 2, INNER_H))
+    # antenna outputs
+    zc = FLOOR + SMA_Z
+    for i in range(N_BOARDS):
+        xc = pocket_x(i) + POCKET_W / 2
+        adds.append(Manifold.cylinder(SMA_RING_T, SMA_RING_R, SMA_RING_R, 48).rotate([-90, 0, 0]).translate([xc, OUT_D - WALL - SMA_RING_T, zc]))
+        cuts.append(sma_cut().rotate([-90, 0, 0]).translate([xc, OUT_D - WALL - SMA_RING_T - 1, zc]))
+    ly = LORA_SMA_Y if LORA_SMA_Y is not None else OUT_D / 2
+    adds.append(Manifold.cylinder(SMA_RING_T, SMA_RING_R, SMA_RING_R, 48).rotate([0, 90, 0]).translate([WALL, ly, zc]))
+    cuts.append(sma_cut().rotate([0, -90, 0]).translate([WALL + SMA_RING_T + 1, ly, zc]))
     b = union([b] + adds)
     for c in cuts:
         b = b - c
     return b
+
+
+def sma_cut():
+    """A hole along +z from z=0, long enough for the wall and the ring, with the D flat."""
+    h = WALL + SMA_RING_T + 2
+    hole = Manifold.cylinder(h, SMA_HOLE_D / 2, SMA_HOLE_D / 2, 48)
+    if SMA_FLAT:
+        hole = hole ^ box(-SMA_HOLE_D, -SMA_FLAT / 2, -1, 2 * SMA_HOLE_D, SMA_FLAT, h + 2)
+    return hole
 
 
 def usb_cut(xc, zc):
@@ -215,6 +243,12 @@ def ghosts():
         parts.append(box(x0, WALL + FIT / 2, z0, BOARD_W, BOARD_L, PCB_T))                 # PCB
         parts.append(box(x0 + 2, WALL + 3, z0 + PCB_T, BOARD_W - 4, BOARD_L - 6, h - PCB_T if i == 0 else 2.6))
         parts.append(box(x0 + BOARD_W / 2 - 4.5, WALL - 0.8, z0 + PCB_T, 9, 7.5, 3.2))    # USB-C
+    zc = FLOOR + SMA_Z
+    for i in range(N_BOARDS):
+        xc = pocket_x(i) + POCKET_W / 2
+        parts.append(Manifold.cylinder(9, 3.1, 3.1, 24).rotate([-90, 0, 0]).translate([xc, OUT_D - 1, zc]))
+    ly = LORA_SMA_Y if LORA_SMA_Y is not None else OUT_D / 2
+    parts.append(Manifold.cylinder(9, 3.1, 3.1, 24).rotate([0, -90, 0]).translate([1, ly, zc]))
     hx = WALL + INNER_W / 2 - HUB_W / 2
     hy = WALL + POCKET_L + CABLE_GAP + HUB_FRAME_T + HUB_FIT / 2
     parts.append(box(hx, hy, FLOOR, HUB_W, HUB_D, 1.6))
@@ -287,7 +321,7 @@ def preview(path):
     views = [
         ("base with boards and hub (from above)", [(b, red), (g, green)], 70, -10),
         ("base, empty (from above)", [(b, red)], 62, -15),
-        ("front: four USB-C openings", [(b, red), (g, green)], 4, 0),
+        ("back: four SMA (5.8 GHz), left side: LoRa SMA", [(b, red), (g, green)], 18, 205),
         ("lid, underside up (print this way)", [(l, grey)], 50, -25),
     ]
     fig, axs = plt.subplots(2, 2, figsize=(13, 8.5), dpi=100)
