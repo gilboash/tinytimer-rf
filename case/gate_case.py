@@ -1,8 +1,11 @@
 """Gate case for the receiver array: the gate (receiver 1, XIAO ESP32-C5 with the Wio-SX1262 LoRa
 module stacked on top), up to three more XIAO ESP32-C5 receivers, and a STEMMA QT 5-port hub.
 
-All four USB-C ports face out through the front wall; the hub sits right behind the middle of the
-row so every hub cable is a few centimetres long. The lid presses each board down onto its rails.
+A long, narrow box. The boards stand in one row with their USB-C ports out through the front wall;
+the hub hangs under the lid, right above receivers 2-4 (they are low), so every hub cable runs a
+few centimetres straight up. Behind the boards: SMA bulkheads for the four 5.8 GHz antennas in the
+back wall and one for the LoRa antenna at the back of the left wall. Receivers clip under a hook at
+their back edge; the lid presses the gate's stack down.
 
     python3 -m pip install manifold3d numpy matplotlib
     python3 case/gate_case.py            # writes case/out/gate_case_base.stl, _lid.stl, preview.png
@@ -20,7 +23,7 @@ from manifold3d import Manifold
 
 # ----------------------------------------------------------------------------- parameters --
 N_BOARDS = 4            # the gate + up to 3 receivers (pockets left to right: R1 gate, R2, R3, R4)
-WALL = 2.0              # side walls
+WALL = 2.0
 FLOOR = 2.0
 LID = 2.0
 CORNER_R = 3.0          # outside corner radius
@@ -30,7 +33,7 @@ BOARD_L = 21.0          # USB edge to the far edge
 PCB_T = 1.0
 FIT = 0.5               # clearance around each board (total, per axis)
 GAP = 4.0               # between neighbouring board pockets
-SIDE_MARGIN = 8.0       # between the outer pockets and the side walls (room for the lid screw bosses)
+SIDE_MARGIN = 8.0       # between the outer pockets and the side walls (room for the front screw bosses)
 
 # Board heights. A receiver sits on rails that clear the solder joints under it. The gate's C5 has
 # the LoRa module's header pins sticking out underneath, so it sits higher.
@@ -38,34 +41,34 @@ RAIL_H = 1.5            # receiver: floor to the underside of its PCB
 GATE_RAIL_H = 3.0       # gate: floor to the underside of the C5 (clears header pin stubs)
 RX_TOP = 3.8            # receiver: PCB underside to the top of its tallest part (shield can, USB-C)
 GATE_STACK_TOP = 13.0   # gate: C5 underside to the top of the LoRa module on top
+HOOK = 0.8              # how far a receiver's clip reaches over the back edge of its PCB
 
 # USB-C: the opening fits the plug's moulded body, centred on the receptacle.
-USB_CENTER_ABOVE_PCB = PCB_T + 1.6   # receptacle centre above the PCB underside
+USB_CENTER_ABOVE_PCB = PCB_T + 1.6
 USB_OPEN_W = 12.0
 USB_OPEN_H = 7.0
 USB_OPEN_R = 2.0
 
-# STEMMA QT 5-port hub (Adafruit 5625). It drops into a low frame; the lid holds it.
+# STEMMA QT 5-port hub (Adafruit 5625), hanging under the lid in a frame with two snap lips.
 HUB_W = 25.6
 HUB_D = 17.8
+HUB_T = 1.6
 HUB_FIT = 0.6
-HUB_FRAME_H = 3.0
 HUB_FRAME_T = 1.2
-CABLE_GAP = 7.0         # between the back of the boards and the hub frame (cables bend here)
-BACK_MARGIN = 11.0      # behind the hub: room for the SMA connectors' bodies and nuts
-HEADROOM = 4.0          # above the gate stack, under the lid (cables, the LoRa U.FL lead)
+HUB_DROP = 11.0         # lid underside down to the lowest point of the hub's plugs and cable bends
+RX_CLEAR = 2.0          # kept free between that and the receivers' tops
 
-# Antenna outputs: SMA bulkhead holes. Four in the back wall (one behind each C5, for its 5.8 GHz
-# antenna) and one in the left wall (beside the gate, for the LoRa antenna). The flat stops a
-# D-type bulkhead from turning; SMA_FLAT = 0 gives a round hole (a U.FL plug also passes through).
+# Antenna outputs: SMA bulkhead holes. The flat stops a D-type bulkhead from turning; SMA_FLAT = 0
+# gives a round hole (a U.FL plug also passes through).
 SMA_HOLE_D = 6.5
 SMA_FLAT = 5.9          # width across the flat; 0 = round
-SMA_Z = 13.0            # hole centre above the floor (clears the hub and its cables)
 SMA_RING_R = 6.5        # raised seat for the nut, inside
 SMA_RING_T = 1.0
-LORA_SMA_Y = None       # None = middle of the left wall
+SMA_ZONE = 15.0         # between the back of the boards and the back wall: bulkhead bodies, pigtails
+SMA_Z = 10.0            # hole centre above the floor
+HEADROOM = 3.0          # above the gate stack, under the lid
 
-SCREW_PILOT = 1.8       # M2 self-tapping screws into the corner bosses
+SCREW_PILOT = 1.8       # M2 self-tapping screws into the bosses
 SCREW_CLEAR = 2.4
 BOSS_R = 3.0
 LIP = 1.6               # the lid's locating lip
@@ -75,8 +78,8 @@ LIP_FIT = 0.25
 POCKET_W = BOARD_W + FIT
 POCKET_L = BOARD_L + FIT
 INNER_W = 2 * SIDE_MARGIN + N_BOARDS * POCKET_W + (N_BOARDS - 1) * GAP
-INNER_D = POCKET_L + CABLE_GAP + HUB_D + HUB_FIT + 2 * HUB_FRAME_T + BACK_MARGIN
-INNER_H = GATE_RAIL_H + GATE_STACK_TOP + HEADROOM
+INNER_D = POCKET_L + SMA_ZONE
+INNER_H = max(GATE_RAIL_H + GATE_STACK_TOP + HEADROOM, RAIL_H + RX_TOP + RX_CLEAR + HUB_DROP)
 OUT_W, OUT_D = INNER_W + 2 * WALL, INNER_D + 2 * WALL
 BASE_H = FLOOR + INNER_H
 
@@ -107,9 +110,28 @@ def pocket_x(i):
     return WALL + SIDE_MARGIN + i * (POCKET_W + GAP)
 
 
+def pocket_cx(i):
+    return pocket_x(i) + POCKET_W / 2
+
+
 def boss_xy():
+    """Two at the front corners, two at the back between the SMA connectors."""
     o = WALL + BOSS_R
-    return [(o, o), (OUT_W - o, o), (o, OUT_D - o), (OUT_W - o, OUT_D - o)]
+    yb = OUT_D - o
+    back = [(pocket_cx(0) + pocket_cx(1)) / 2, (pocket_cx(N_BOARDS - 2) + pocket_cx(N_BOARDS - 1)) / 2]
+    return [(o, o), (OUT_W - o, o)] + [(x, yb) for x in back]
+
+
+def hub_rect():
+    """The hub frame's outline (x, y, w, d): over receivers 2..N, centred on them."""
+    fw, fd = HUB_W + HUB_FIT + 2 * HUB_FRAME_T, HUB_D + HUB_FIT + 2 * HUB_FRAME_T
+    cx = (pocket_cx(1) + pocket_cx(N_BOARDS - 1)) / 2
+    cy = WALL + POCKET_L / 2
+    return cx - fw / 2, cy - fd / 2, fw, fd
+
+
+def lora_sma_y():
+    return WALL + POCKET_L + SMA_ZONE / 2
 
 
 # ---------------------------------------------------------------------------------- base ----
@@ -125,38 +147,35 @@ def base():
         # two rails under the middle of the board, clear of the castellated edge pins
         for rx in (x0 + 3.5, x0 + POCKET_W - 3.5 - 1.6):
             adds.append(box(rx, y0, FLOOR, 1.6, POCKET_L, rail))
-        # a stop behind the board's centre, and two short fins locating it at the front
-        adds.append(box(x0 + POCKET_W / 2 - 1.5, y0 + POCKET_L, FLOOR, 3.0, 1.6, rail + PCB_T + 2.0))
+        # two short fins locating it at the front
         for fx in (x0 - 1.2, x0 + POCKET_W):
             adds.append(box(fx, y0, FLOOR, 1.2, 2.5, rail + PCB_T + 1.5))
+        # behind the board's centre: a springy post; on a receiver it hooks over the PCB's back edge
+        post_h = rail + PCB_T + 2.2
+        px, py = pocket_cx(i) - 2.0, y0 + POCKET_L
+        adds.append(box(px, py, FLOOR, 4.0, 1.4, post_h))
+        if i > 0:
+            hook = Manifold.batch_hull([box(px, py - HOOK, FLOOR + rail + PCB_T + 0.15, 4.0, HOOK + 0.01, 0.01),
+                                        box(px, py - 0.01, FLOOR + rail + PCB_T + 0.15, 4.0, 0.02, 1.4)])
+            adds.append(hook)
         # USB-C opening through the front wall, centred on the receptacle
         zc = FLOOR + rail + USB_CENTER_ABOVE_PCB
-        cuts.append(usb_cut(x0 + POCKET_W / 2, zc))
+        cuts.append(usb_cut(pocket_cx(i), zc))
         # receiver number as raised dots above the opening (1 dot = receiver 1, the gate)
         for k in range(i + 1):
             dx = (k - i / 2) * 2.6
-            adds.append(Manifold.sphere(0.9, 24).translate([x0 + POCKET_W / 2 + dx, 0, zc + USB_OPEN_H / 2 + 2.6]))
-    # hub frame, centred behind the row
-    hx = WALL + INNER_W / 2 - (HUB_W + HUB_FIT) / 2 - HUB_FRAME_T
-    hy = WALL + POCKET_L + CABLE_GAP
-    fw, fd = HUB_W + HUB_FIT + 2 * HUB_FRAME_T, HUB_D + HUB_FIT + 2 * HUB_FRAME_T
-    frame = box(hx, hy, FLOOR, fw, fd, HUB_FRAME_H) - box(hx + HUB_FRAME_T, hy + HUB_FRAME_T, FLOOR - 0.1, fw - 2 * HUB_FRAME_T, fd - 2 * HUB_FRAME_T, HUB_FRAME_H + 1)
-    # openings in the frame's long sides for the hub's cables
-    frame = frame - box(hx + 4, hy - 1, FLOOR + 1.0, fw - 8, fd + 2, HUB_FRAME_H)
-    adds.append(frame)
-    # corner bosses for the lid screws (stop LIP below the rim, where the lid's lip ends)
+            adds.append(Manifold.sphere(0.9, 24).translate([pocket_cx(i) + dx, 0, zc + USB_OPEN_H / 2 + 2.6]))
+    # screw bosses (stop LIP below the rim, where the lid's lip ends)
     for bx, by in boss_xy():
         adds.append(cyl(bx, by, FLOOR, BOSS_R, INNER_H - LIP - 0.2))
         cuts.append(cyl(bx, by, FLOOR + 2, SCREW_PILOT / 2, INNER_H))
-    # antenna outputs
+    # antenna outputs: one behind each board in the back wall, LoRa at the back of the left wall
     zc = FLOOR + SMA_Z
     for i in range(N_BOARDS):
-        xc = pocket_x(i) + POCKET_W / 2
-        adds.append(Manifold.cylinder(SMA_RING_T, SMA_RING_R, SMA_RING_R, 48).rotate([-90, 0, 0]).translate([xc, OUT_D - WALL - SMA_RING_T, zc]))
-        cuts.append(sma_cut().rotate([-90, 0, 0]).translate([xc, OUT_D - WALL - SMA_RING_T - 1, zc]))
-    ly = LORA_SMA_Y if LORA_SMA_Y is not None else OUT_D / 2
-    adds.append(Manifold.cylinder(SMA_RING_T, SMA_RING_R, SMA_RING_R, 48).rotate([0, 90, 0]).translate([WALL, ly, zc]))
-    cuts.append(sma_cut().rotate([0, -90, 0]).translate([WALL + SMA_RING_T + 1, ly, zc]))
+        adds.append(Manifold.cylinder(SMA_RING_T, SMA_RING_R, SMA_RING_R, 48).rotate([-90, 0, 0]).translate([pocket_cx(i), OUT_D - WALL - SMA_RING_T, zc]))
+        cuts.append(sma_cut().rotate([-90, 0, 0]).translate([pocket_cx(i), OUT_D - WALL - SMA_RING_T - 1, zc]))
+    adds.append(Manifold.cylinder(SMA_RING_T, SMA_RING_R, SMA_RING_R, 48).rotate([0, 90, 0]).translate([WALL, lora_sma_y(), zc]))
+    cuts.append(sma_cut().rotate([0, -90, 0]).translate([WALL + SMA_RING_T + 1, lora_sma_y(), zc]))
     b = union([b] + adds)
     for c in cuts:
         b = b - c
@@ -183,7 +202,9 @@ def usb_cut(xc, zc):
 
 # ----------------------------------------------------------------------------------- lid ----
 def lid():
-    """Printed upside down: the plate on the bed, the lip and pressing ribs pointing up."""
+    """Printed upside down: the plate on the bed, the lip, the gate's rib and the hub frame up.
+    Built in the base's x/y and then mirrored front to back, so that turning it over onto the box
+    (a half turn about the x axis) puts every feature over the right spot."""
     plate = rounded_box(0, 0, 0, OUT_W, OUT_D, LID, CORNER_R)
     lw, ld = INNER_W - 2 * LIP_FIT, INNER_D - 2 * LIP_FIT
     lip = rounded_box(WALL + LIP_FIT, WALL + LIP_FIT, LID, lw, ld, LIP, max(CORNER_R - WALL, 0.5)) \
@@ -193,28 +214,50 @@ def lid():
     for bx, by in boss_xy():
         cuts.append(cyl(bx, by, -1, SCREW_CLEAR / 2, LID + 2))
         cuts.append(Manifold.cylinder(1.2, 2.3, SCREW_CLEAR / 2, 32).translate([bx, by, -0.01]))  # countersink
-        # the lip is cut away around the bosses
-        cuts.append(cyl(bx, by, LID - 0.1, BOSS_R + 0.6, LIP + 1))
+        cuts.append(cyl(bx, by, LID - 0.1, BOSS_R + 0.6, LIP + 1))  # the lip steps around the bosses
+    # the gate: a rib pressing its stack down
+    top = GATE_RAIL_H + GATE_STACK_TOP
+    adds.append(box(pocket_cx(0) - 5, WALL + POCKET_L * 0.55, LID, 10, 1.4, INNER_H - top))
+    # the hub frame: walls around the hub, two snap lips at the open end holding its PCB
+    hx, hy, fw, fd = hub_rect()
+    fh = HUB_T + 1.6
+    frame = box(hx, hy, LID, fw, fd, fh) - box(hx + HUB_FRAME_T, hy + HUB_FRAME_T, LID - 0.1, fw - 2 * HUB_FRAME_T, fd - 2 * HUB_FRAME_T, fh + 1)
+    frame = frame - box(hx + 5, hy - 1, LID + 0.6, fw - 10, fd + 2, fh)   # cable openings, long sides
+    for sy, dy in ((hy + HUB_FRAME_T, 0.7), (hy + fd - HUB_FRAME_T - 0.7, 0.7)):
+        frame = frame + box(hx + fw / 2 - 4, sy, LID + HUB_T + 0.3, 8, dy, 0.8)  # snap lips
+    adds.append(frame)
+    # vent slots over the gate and over the SMA zone
+    for k in range(3):
+        cuts.append(box(pocket_x(0) + 3, WALL + 5 + k * 4.5, -1, POCKET_W - 6, 1.8, LID + 2))
     for i in range(N_BOARDS):
-        x0 = pocket_x(i)
-        rail = GATE_RAIL_H if i == 0 else RAIL_H
-        top = rail + (GATE_STACK_TOP if i == 0 else RX_TOP)   # above the floor
-        rib_len = INNER_H - top                                 # from the lid down to the part's top
-        # a rib across the middle of the board's back half, pressing it onto its rails
-        adds.append(box(x0 + POCKET_W / 2 - 5, WALL + POCKET_L * 0.55, LID, 10, 1.4, rib_len))
-        # vent slots over each board
-        for k in range(3):
-            cuts.append(box(x0 + 3, WALL + 5 + k * 4.5, -1, POCKET_W - 6, 1.8, LID + 2))
-    # the hub: two short ribs keep it in its frame
-    hx = WALL + INNER_W / 2
-    hy = WALL + POCKET_L + CABLE_GAP + HUB_FRAME_T
-    hub_rib = INNER_H - (HUB_FRAME_H + 0.2)
-    for dx in (-HUB_W / 2 + 1.5, HUB_W / 2 - 3):
-        adds.append(box(hx + dx, hy + HUB_D / 2 - 4, LID, 1.5, 8, hub_rib))
+        cuts.append(box(pocket_cx(i) - 6, WALL + POCKET_L + 4, -1, 12, 1.8, LID + 2))
     l = union([l] + adds)
     for c in cuts:
         l = l - c
-    return l
+    return l.mirror([0, 1, 0]).translate([0, OUT_D, 0])
+
+
+def ghosts():
+    """Stand-ins for the boards, the hub and the SMA connectors, for the preview only."""
+    parts = []
+    for i in range(N_BOARDS):
+        x0 = pocket_x(i) + FIT / 2
+        z0 = FLOOR + (GATE_RAIL_H if i == 0 else RAIL_H)
+        h = GATE_STACK_TOP if i == 0 else RX_TOP
+        parts.append(box(x0, WALL + FIT / 2, z0, BOARD_W, BOARD_L, PCB_T))
+        parts.append(box(x0 + 2, WALL + 3, z0 + PCB_T, BOARD_W - 4, BOARD_L - 6, h - PCB_T if i == 0 else 2.6))
+        parts.append(box(x0 + BOARD_W / 2 - 4.5, WALL - 0.8, z0 + PCB_T, 9, 7.5, 3.2))
+    # the hub as it hangs under the closed lid: PCB at the top, plugs pointing down
+    hx, hy, fw, fd = hub_rect()
+    ztop = FLOOR + INNER_H
+    parts.append(box(hx + HUB_FRAME_T, hy + HUB_FRAME_T, ztop - HUB_T, HUB_W, HUB_D, HUB_T))
+    for k in range(5):
+        parts.append(box(hx + HUB_FRAME_T + 1.5 + k * (HUB_W - 7) / 4, hy + fd / 2 - 3, ztop - HUB_T - 5, 4, 6, 5))
+    zc = FLOOR + SMA_Z
+    for i in range(N_BOARDS):
+        parts.append(Manifold.cylinder(9, 3.1, 3.1, 24).rotate([-90, 0, 0]).translate([pocket_cx(i), OUT_D - 1, zc]))
+    parts.append(Manifold.cylinder(9, 3.1, 3.1, 24).rotate([0, -90, 0]).translate([1, lora_sma_y(), zc]))
+    return union(parts)
 
 
 # ------------------------------------------------------------------------------- output -----
@@ -231,30 +274,6 @@ def write_stl(m, path):
             ln = np.linalg.norm(n)
             n = n / ln if ln else n
             f.write(struct.pack("<12fH", *n, *p0, *p1, *p2, 0))
-
-
-def ghosts():
-    """Stand-ins for the boards and the hub, for the preview only (not printed)."""
-    parts = []
-    for i in range(N_BOARDS):
-        x0 = pocket_x(i) + FIT / 2
-        z0 = FLOOR + (GATE_RAIL_H if i == 0 else RAIL_H)
-        h = GATE_STACK_TOP if i == 0 else RX_TOP
-        parts.append(box(x0, WALL + FIT / 2, z0, BOARD_W, BOARD_L, PCB_T))                 # PCB
-        parts.append(box(x0 + 2, WALL + 3, z0 + PCB_T, BOARD_W - 4, BOARD_L - 6, h - PCB_T if i == 0 else 2.6))
-        parts.append(box(x0 + BOARD_W / 2 - 4.5, WALL - 0.8, z0 + PCB_T, 9, 7.5, 3.2))    # USB-C
-    zc = FLOOR + SMA_Z
-    for i in range(N_BOARDS):
-        xc = pocket_x(i) + POCKET_W / 2
-        parts.append(Manifold.cylinder(9, 3.1, 3.1, 24).rotate([-90, 0, 0]).translate([xc, OUT_D - 1, zc]))
-    ly = LORA_SMA_Y if LORA_SMA_Y is not None else OUT_D / 2
-    parts.append(Manifold.cylinder(9, 3.1, 3.1, 24).rotate([0, -90, 0]).translate([1, ly, zc]))
-    hx = WALL + INNER_W / 2 - HUB_W / 2
-    hy = WALL + POCKET_L + CABLE_GAP + HUB_FRAME_T + HUB_FIT / 2
-    parts.append(box(hx, hy, FLOOR, HUB_W, HUB_D, 1.6))
-    for k in range(5):
-        parts.append(box(hx + 1.5 + k * (HUB_W - 7) / 4, hy + HUB_D / 2 - 3, FLOOR + 1.6, 4, 6, 3))
-    return union(parts)
 
 
 def render(items, elev, azim, size=(640, 420)):
@@ -319,10 +338,10 @@ def preview(path):
     b, l, g = base(), lid(), ghosts()
     red, grey, green = (0.86, 0.33, 0.28), (0.82, 0.82, 0.78), (0.2, 0.55, 0.35)
     views = [
-        ("base with boards and hub (from above)", [(b, red), (g, green)], 70, -10),
-        ("base, empty (from above)", [(b, red)], 62, -15),
+        ("closed up, lid hidden: boards, hub under the lid", [(b, red), (g, green)], 55, -15),
+        ("base, empty: rails, clips, SMA seats", [(b, red)], 62, -15),
         ("back: four SMA (5.8 GHz), left side: LoRa SMA", [(b, red), (g, green)], 18, 205),
-        ("lid, underside up (print this way)", [(l, grey)], 50, -25),
+        ("lid, underside up (print this way): hub frame", [(l, grey)], 50, -25),
     ]
     fig, axs = plt.subplots(2, 2, figsize=(13, 8.5), dpi=100)
     for ax, (title, items, el, az) in zip(axs.flat, views):
