@@ -43,6 +43,8 @@ GATE_RAIL_H = 1.0       # gate: floor to the bottom of the stack
 RX_TOP = 4.5            # receiver: PCB underside to the top of its tallest part (shield can, USB-C)
 GATE_STACK_TOP = 14.5   # gate: the whole C5 + LoRa stack, pins included (measured 14.5)
 HOOK = 0.8              # how far a receiver's clip reaches over the back edge of its PCB
+GATE_POST_BACK = 0.7    # the gate's back post sits this much further back (its stack is a bit longer)
+GATE_POST_H = 8.0       # the gate's back post: height above the bottom of the stack
 
 # USB-C: the opening fits the plug's moulded body, centred on the receptacle.
 USB_CENTER_ABOVE_PCB = PCB_T + 1.6
@@ -64,7 +66,8 @@ HUB_T = 1.6
 HUB_HOLE_INSET = 2.5    # mounting hole centres from the board edges
 HUB_HOLE_D = 2.5
 HUB_PLUGS = 5.0         # plug height above the hub's PCB (cables leave sideways)
-RX_CLEAR = 2.0          # between the receivers' tops and the hub's underside
+RX_CLEAR = 8.0          # between the receivers' tops and the hub's underside (room to plug stiff cables in
+                        # with the receivers in place)
 
 # Antenna outputs: SMA bulkhead holes. The flat stops a D-type bulkhead from turning; SMA_FLAT = 0
 # gives a round hole (a U.FL plug also passes through).
@@ -170,8 +173,8 @@ def base():
         for fx in (x0 - 1.2, x0 + POCKET_W):
             adds.append(box(fx, y0, FLOOR, 1.2, 2.5, rail + PCB_T + 1.5))
         # behind the board's centre: a springy post; on a receiver it hooks over the PCB's back edge
-        post_h = rail + PCB_T + 2.2
-        px, py = pocket_cx(i) - 2.0, y0 + POCKET_L
+        post_h = rail + (GATE_POST_H if i == 0 else PCB_T + 2.2)
+        px, py = pocket_cx(i) - 2.0, y0 + POCKET_L + (GATE_POST_BACK if i == 0 else 0)
         adds.append(box(px, py, FLOOR, 4.0, 1.4, post_h))
         if i > 0:
             hook = Manifold.batch_hull([box(px, py - HOOK, FLOOR + rail + PCB_T + 0.15, 4.0, HOOK + 0.01, 0.01),

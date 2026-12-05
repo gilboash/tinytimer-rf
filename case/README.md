@@ -5,7 +5,7 @@ C5 receivers and the STEMMA QT 5-port hub.
 
 ![preview](out/preview.png)
 
-- **A long, narrow box, about 105 × 40 × 28 mm.** The boards stand in one row with all four USB-C ports out
+- **A long, narrow box, about 105 × 40 × 34 mm.** The boards stand in one row with all four USB-C ports out
   through the front wall. Raised dots above each opening give the receiver number (one dot is the gate).
 - **The hub sits on a balcony** right above receivers 2–4: four pillars stand in the gaps beside receiver 3,
   each with a peg into one of the hub's corner mounting holes, and four tubes on the lid press the corners down.
