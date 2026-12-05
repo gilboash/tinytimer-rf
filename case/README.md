@@ -5,15 +5,16 @@ C5 receivers and the STEMMA QT 5-port hub.
 
 ![preview](out/preview.png)
 
-- **A long, narrow box, about 105 × 40 × 27 mm.** The boards stand in one row with all four USB-C ports out
+- **A long, narrow box, about 105 × 40 × 28 mm.** The boards stand in one row with all four USB-C ports out
   through the front wall. Raised dots above each opening give the receiver number (one dot is the gate).
 - **The hub sits on a balcony** right above receivers 2–4: four pillars stand in the gaps beside receiver 3,
   each with a peg into one of the hub's corner mounting holes, and four tubes on the lid press the corners down.
   The plugs face up, so every hub cable runs a few centimetres from the hub down to its board.
 - **Holding the boards:** each board slides in USB-C first against the front wall, between two fins. A receiver
   stands on its header pins and two rails between the pin rows, and its back edge clicks under the hook of a
-  small springy post (push the post back to take it out). The gate's stack sits on low rails and a rib on the
-  lid presses it down.
+  small springy post (push the post back to take it out). The gate's stack goes in **upside down** (LoRa module at
+  the bottom, the C5 on top facing down), so its USB-C is level with the receivers'; it sits on low rails and a
+  rib on the lid presses it down.
 - **Antenna outputs:** four **SMA bulkhead** holes in the back wall, one behind each C5 for its 5.8 GHz antenna,
   and one at the back of the left wall, behind the gate, for the **LoRa** antenna, so the LoRa antenna points
   away from the 5.8 GHz ones. Each hole is a round 6.5 mm (your SMA thread measured 6.35) with a raised seat inside for the
@@ -48,7 +49,7 @@ then `python3 case/gate_case.py`):
 | `HUB_HOLE_INSET`, `HUB_HOLE_D` | 2.5, 2.5 mm | the hub's corner mounting holes: centre from the edges, diameter |
 | `HUB_PLUGS` | 5.0 mm | height of a plug with its cable, above the hub's PCB |
 | `USB_CENTER_ABOVE_PCB` | 2.6 mm | underside of the PCB to the middle of the USB-C socket |
-| `GATE_USB_ABOVE` | 2.6 mm | the gate: bottom of the whole stack to the middle of its USB-C (more if the C5 is not the bottom board) |
+| `GATE_FLIPPED` | True | the gate stack goes in upside down; the receivers are raised so all four USB-C ports line up |
 | `SMA_HOLE_D`, `SMA_FLAT` | 6.5, 0 mm (thread measured 6.35) | your SMA bulkhead's thread and the width across its flat (0 if it has none) |
 
 ## Printing
@@ -62,7 +63,7 @@ then `python3 case/gate_case.py`):
 1. Solder the hub cables to the boards first (GND, 5V, SDA on D7, SCL on D6; see the main README).
 2. Fit the SMA bulkheads (nut inside, against the raised seat) and plug each pigtail's U.FL into its board: the
    four back connectors go to the C5s in front of them, the side one to the LoRa module.
-3. Put the boards in, USB-C first against the front wall: the gate on the left (one dot), then receivers 2, 3, 4,
+3. Put the boards in, USB-C first against the front wall: the gate upside down on the left (one dot), then receivers 2, 3, 4,
    each pressed down at its back edge until it clicks under its hook.
 4. Put the hub on its balcony (its corner holes over the pegs, plugs up) and plug in the cables.
 5. Put the lid on (its tubes land on the hub's corners) and screw it on.

@@ -39,15 +39,19 @@ SIDE_MARGIN = 8.0       # between the outer pockets and the side walls (room for
 # the LoRa module's header pins sticking out underneath, so it sits higher.
 RX_PINS = 8.5           # receiver: header pins (plastic + pins) under its PCB (measured 13 overall); 0 if
                         # you have none or cut them off (the receivers only use 4 soldered wires)
-RAIL_H = RX_PINS + 0.3  # receiver: floor to the underside of its PCB (the pins just clear the floor)
-GATE_RAIL_H = 1.5       # gate: floor to the underside of the stack
+GATE_RAIL_H = 1.0       # gate: floor to the bottom of the stack
 RX_TOP = 4.5            # receiver: PCB underside to the top of its tallest part (shield can, USB-C)
 GATE_STACK_TOP = 14.5   # gate: the whole C5 + LoRa stack, pins included (measured 14.5)
 HOOK = 0.8              # how far a receiver's clip reaches over the back edge of its PCB
 
 # USB-C: the opening fits the plug's moulded body, centred on the receptacle.
 USB_CENTER_ABOVE_PCB = PCB_T + 1.6
-GATE_USB_ABOVE = USB_CENTER_ABOVE_PCB   # gate: bottom of the stack to the middle of its USB-C (C5 at the bottom)
+# The gate's stack goes in upside down (LoRa module at the bottom, the C5 on top facing down), so its USB-C
+# ends up near the receivers' height; the receivers are then raised to match exactly.
+GATE_FLIPPED = True
+GATE_USB_ABOVE = GATE_STACK_TOP - USB_CENTER_ABOVE_PCB if GATE_FLIPPED else USB_CENTER_ABOVE_PCB
+# receiver: floor to the underside of its PCB: its pins clear the floor and its USB-C is level with the gate's
+RAIL_H = max(RX_PINS + 0.3, GATE_RAIL_H + GATE_USB_ABOVE - USB_CENTER_ABOVE_PCB)
 USB_OPEN_W = 12.0
 USB_OPEN_H = 7.0
 USB_OPEN_R = 2.0
