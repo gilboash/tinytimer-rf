@@ -1,14 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 720" font-family="-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
   <style>.t{font-size:14px;fill:#222}.m{font-family:ui-monospace,Menlo,monospace;font-size:12.5px;fill:#222}.h{font-size:16px;font-weight:700;fill:#0b0b0b}.b{font-size:14px;font-weight:700;fill:#0b0b0b}.n{font-size:12px;fill:#666}.box{fill:#e8f1fc;stroke:#2a78d6;stroke-width:1.5}.opt{fill:#f4f7fb;stroke:#2a78d6;stroke-width:1.2;stroke-dasharray:6 4}.hub{fill:#1d1d1f;stroke:#000}.pwr{fill:#fdecea;stroke:#c62828;stroke-width:1.5}.warn{fill:#fff4d9;stroke:#d9a400;stroke-width:1.5}.g{stroke:#222;stroke-width:3}.v{stroke:#d62828;stroke-width:3}.d{stroke:#2a78d6;stroke-width:3}.c{stroke:#e0a800;stroke-width:3}</style>
   <rect width="940" height="720" fill="#fafaf8"/>
-  <text class="h" x="30" y="32">Receivers: the gate plus 1 to 4 more XIAO ESP32-C5s on one STEMMA QT hub</text>
-  <text class="n" x="30" y="52">Every hub port is wired in parallel. Every board uses the same pins: SDA on D7, SCL on D6. Only the master has a USB-C cable.</text>
+  <text class="h" x="30" y="32">Receivers: the gate (receiver 1) plus up to 4 more XIAO ESP32-C5s on one STEMMA QT hub</text>
+  <text class="n" x="30" y="52">Every hub port is wired in parallel. Every board uses the same pins: SDA on D7, SCL on D6. Only the gate has a USB-C cable.</text>
 
   <!-- master -->
   <rect class="box" x="40" y="110" width="230" height="170" rx="10"/>
-  <text class="b" x="56" y="136">Master (the gate)</text>
+  <text class="b" x="56" y="136">Receiver 1: the gate</text>
   <text class="n" x="56" y="154">XIAO ESP32-C5 + Wio-SX1262 LoRa</text>
-  <text class="n" x="56" y="170">role: Master</text>
+  <text class="n" x="56" y="170">default role</text>
   <text class="m" x="150" y="190" text-anchor="end">GND</text><text class="m" x="160" y="190">GND pin</text>
   <text class="m" x="150" y="204" text-anchor="end">5V</text><text class="m" x="160" y="204">5V pin</text>
   <text class="m" x="150" y="218" text-anchor="end">SDA</text><text class="m" x="160" y="218">D7</text>
@@ -46,20 +46,20 @@
   <!-- receivers -->
   <g>
     <rect class="box" x="640" y="62" width="260" height="96" rx="10"/>
-    <text class="b" x="760" y="82">Receiver 1</text><text class="n" x="760" y="98">I2C address 0x11</text>
+    <text class="b" x="760" y="82">Receiver 2</text><text class="n" x="760" y="98">I2C address 0x11</text>
     <text class="m" x="656" y="94">GND</text><text class="m" x="656" y="108">5V</text><text class="m" x="656" y="122">D7 SDA</text><text class="m" x="656" y="136">D6 SCL</text>
     <text class="n" x="760" y="122">XIAO ESP32-C5,</text><text class="n" x="760" y="138">no USB cable</text>
 
     <rect class="box" x="640" y="182" width="260" height="96" rx="10"/>
-    <text class="b" x="760" y="202">Receiver 2</text><text class="n" x="760" y="218">I2C address 0x12</text>
+    <text class="b" x="760" y="202">Receiver 3</text><text class="n" x="760" y="218">I2C address 0x12</text>
     <text class="m" x="656" y="214">GND</text><text class="m" x="656" y="228">5V</text><text class="m" x="656" y="242">D7 SDA</text><text class="m" x="656" y="256">D6 SCL</text>
 
     <rect class="opt" x="640" y="302" width="260" height="96" rx="10"/>
-    <text class="b" x="760" y="322">Receiver 3</text><text class="n" x="760" y="338">optional &#183; 0x13</text>
+    <text class="b" x="760" y="322">Receiver 4</text><text class="n" x="760" y="338">optional &#183; 0x13</text>
     <text class="m" x="656" y="334">GND</text><text class="m" x="656" y="348">5V</text><text class="m" x="656" y="362">D7 SDA</text><text class="m" x="656" y="376">D6 SCL</text>
 
     <rect class="opt" x="640" y="422" width="260" height="96" rx="10"/>
-    <text class="b" x="760" y="442">Receiver 4</text><text class="n" x="760" y="458">optional &#183; 0x14</text>
+    <text class="b" x="760" y="442">Receiver 5</text><text class="n" x="760" y="458">optional &#183; 0x14</text>
     <text class="m" x="656" y="454">GND</text><text class="m" x="656" y="468">5V</text><text class="m" x="656" y="482">D7 SDA</text><text class="m" x="656" y="496">D6 SCL</text>
   </g>
 
@@ -75,7 +75,7 @@
   <!-- notes -->
   <rect class="warn" x="30" y="548" width="880" height="150" rx="10"/>
   <text class="b" x="48" y="574">Read before powering up</text>
-  <text class="t" x="48" y="598">&#8226; Power comes from ONE place: the master's USB-C. Never plug a USB cable into a receiver while the hub cable is</text>
+  <text class="t" x="48" y="598">&#8226; Power comes from ONE place: the gate's USB-C. Never plug a USB cable into a receiver while the hub cable is</text>
   <text class="t" x="62" y="616">connected (unplug its red 5 V wire first), or two supplies drive the same 5 V line.</text>
   <text class="t" x="48" y="640">&#8226; The red wire carries 5 V here, not the usual 3.3 V: never plug an ordinary STEMMA QT / Qwiic sensor into this hub.</text>
   <text class="t" x="48" y="664">&#8226; Cable colours vary between makers: match wires to the hub's printed GND / VIN / SDA / SCL, check with a meter.</text>

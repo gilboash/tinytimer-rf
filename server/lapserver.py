@@ -809,6 +809,13 @@ def make_handler(app):
             elif path == "/api/gate/live":
                 if not app.send_dev("base", f"LIVE {max(0, min(60, int(body.get('secs', 60))))}"):
                     return self._send(409, {"error": "no base on USB (live levels come over LoRa)"})
+            elif path == "/api/gate/simpass":
+                num = int(body.get("pilot", 0))
+                if not 1 <= num <= 8:
+                    return self._send(400, {"error": "pilot 1-8"})
+                if body.get("via") == "lora" or not app.send_dev("gate", f"SIMPASS {num}"):
+                    if not app.send_dev("base", f"SIMPASS {num}"):
+                        return self._send(409, {"error": "no gate or base on USB"})
             elif path == "/api/lora/pair":
                 secs = max(0, min(300, int(body.get("secs", 60))))
                 app.base_state["paired_gate"] = None

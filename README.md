@@ -288,63 +288,65 @@ reflash **both** boards.
 ## More receivers (optional)
 
 One C5 scans every pilot's channel in turn, visiting each about 50 times a second. You can add **1 to 4 more
-XIAO ESP32-C5s** as **receivers**: each scans only the pilots you give it, so each pilot is sampled more often.
-The gate stays the **master**: it keeps the LoRa link, all settings and the pass logic, scans the pilots left on
-it, and polls the receivers over a shared **I2C bus** (a STEMMA QT / Qwiic hub). The base, the pages and pairing
-work as before; to them it is still one gate with 8 pilots.
+XIAO ESP32-C5s**: each scans only the pilots you give it, so each pilot is sampled more often.
 
-> **New and experimental.** The protocol is tested on a computer (`tests/node_proto_test.c`), the wiring and
-> timing not yet on hardware.
+The pages call every C5 that scans pilots a **receiver**. **Receiver 1 is the gate itself**: it keeps the LoRa
+link, all settings and the pass logic, scans its own pilots and polls the others over a shared **I2C bus** (a
+STEMMA QT / Qwiic hub). The extra C5s are **receivers 2 to 5**. The base, the race page and pairing work as before;
+to them it is still one gate with 8 pilots.
+
+> **New.** Tested on the bench with the gate and one extra receiver (bus, live levels, settings over LoRa).
 
 ### Extra parts
 
 | Qty | Part | Notes |
 |---:|---|---|
-| 1–4 | **Seeed Studio XIAO ESP32-C5** with its 5.8 GHz antenna | one per receiver, nothing soldered to it except the cable |
+| 1–4 | **Seeed Studio XIAO ESP32-C5** with its 5.8 GHz antenna | one per extra receiver, nothing soldered to it except the cable |
 | 1 | **STEMMA QT / Qwiic 5-port hub** (e.g. Adafruit 5625) | all ports are wired in parallel |
 | 1 per board | **JST-SH 1.0 mm 4-pin cable** | cut one end off and solder it to the board |
-| 1 | **Power bank, 5 V, 2 A or more** | powers the master, which feeds the receivers |
+| 1 | **Power bank, 5 V, 2 A or more** | powers the gate, which feeds the other receivers |
 
 ### Wiring
 
-<img src="docs/images/receivers-wiring.svg" alt="Master and up to four receivers on a STEMMA QT hub: GND, 5 V, SDA and SCL to every board" width="100%">
+<img src="docs/images/receivers-wiring.svg" alt="The gate (receiver 1) and up to four more receivers on a STEMMA QT hub: GND, 5 V, SDA and SCL to every board" width="100%">
 
-| Hub wire | Master (gate) | Each receiver |
-|---|---|---|
-| GND | GND | GND |
-| VIN (red), carrying **5 V** | **5V** pin | **5V** pin |
-| SDA | **D7** | **D7** |
-| SCL | **D6** | **D6** |
+| Hub wire | Every board (the gate and each extra receiver) |
+|---|---|
+| GND | GND |
+| VIN (red), carrying **5 V** | **5V** pin |
+| SDA | **D7** |
+| SCL | **D6** |
 
-- **One power source.** The power bank (or a computer) plugs into the **master's USB-C only**; the master's 5V pin
-  feeds every receiver through the red wire. **Never connect USB to a receiver while its hub cable is attached**
-  (unplug the red wire first), and never power the master and the receivers from separate USB supplies at the
-  same time: two supplies would fight over one 5 V line.
+- **One power source.** The power bank (or a computer) plugs into the **gate's USB-C only**; the gate's 5V pin
+  feeds every receiver through the red wire. **Never connect USB to an extra receiver while its hub cable is
+  attached** (unplug the cable at the hub first), and never power the gate and the receivers from separate USB
+  supplies at the same time: two supplies would fight over one 5 V line.
 - **The red wire is 5 V here**, not the 3.3 V that STEMMA QT normally carries. Don't plug a regular STEMMA QT
   sensor into this hub.
 - **No resistors needed.** Every board turns on its own I2C pull-ups. With long cables or bus errors add one
-  4.7 kΩ from SDA to 3V3 and one from SCL to 3V3, on the master only.
-- **Cable colours vary.** Match the wires to the hub's printed GND / VIN / SDA / SCL labels with a meter.
-- **Every board uses the same two pins**, SDA on D7 and SCL on D6. On the master D6 is on the left row under the
+  4.7 kΩ from SDA to 3V3 and one from SCL to 3V3, on the gate only.
+- **Cable colours vary.** Solder the same colour to the same pin on every board, and match the colours to the hub's
+  printed GND / VIN / SDA / SCL labels with a meter.
+- **Every board uses the same two pins**, SDA on D7 and SCL on D6. On the gate D6 is on the left row under the
   LoRa module (unused by it) and D7 on the right row. A receiver wired the other way round (SDA on D6) still works
-  if you set it up with `ROLE NODE <n> SWAP`.
+  if you set it up with `ROLE RECEIVER <n> SWAP`.
 - Keep the bus short (well under 50 cm) and the 5.8 GHz antennas a few cm apart.
 
 ### Setting up
 
 1. **Flash every extra C5 with the gate firmware**, exactly like the gate (see [Flashing](#flashing)).
 2. **Give each one its receiver number** while it is still on USB: run `server/lapserver.py`, open
-   `http://localhost:8421/gate`, and in **This board's role** pick **Receiver 1** (then 2, 3, 4 for the next
-   boards) and press **Set role and restart**. (Terminal: `ROLE NODE 1`.) The number is kept in its flash. The
-   gate itself stays **Master**, the default.
+   `http://localhost:8421/gate`, and in **This board's role** pick **Receiver 2** (then 3, 4, 5 for the next
+   boards) and press **Set role and restart** (terminal: `ROLE RECEIVER 2`). The number is kept in its flash. The
+   gate itself stays **Receiver 1**, the default.
 3. Unplug the receivers from USB and wire everything to the hub as above.
-4. **Choose who scans which pilot** in the **Receiver** column of the pilots table, on the **Base station** page
-   (over LoRa, from a phone) or the gate's own page: **Gate** or **Receiver 1–4**. The master sends each receiver
-   its channels and thresholds; a receiver with no pilots just idles. For example with two receivers: pilots 1–2 on
-   the Gate, 3–5 on Receiver 1, 6–8 on Receiver 2.
-5. **Check:** the Base station page shows `receivers: 1 online 2 online` next to the gate's status, and the gate's
-   page lists each receiver with its pilots and poll counts. A receiver shown **not answering** is unpowered,
-   miswired, or set to another number.
+4. **The Receivers card** on the **Base station** page (and on the gate's own page) lists every connected receiver:
+   whether it answers, which pilots it scans and their live level (start **Live levels** on the base page to see it
+   move), with a **Test pass** button per pilot. A test pass starts on that receiver and travels through the gate
+   and LoRa to the page, which shows how long it took; that checks each receiver on its own.
+5. **Choose who scans which pilot** in the **Receiver** column of the pilots table. It offers only receivers that
+   are connected. The gate sends each receiver its channels and thresholds; a receiver with no pilots just idles.
+   For example with two extra receivers: pilots 1–2 on Receiver 1 (the gate), 3–5 on Receiver 2, 6–8 on Receiver 3.
 
 Thresholds, calibration, live levels and pass detection work the same for every pilot whichever receiver scans it.
 A pass a receiver detects reaches the base within about 50 ms of one the gate detects itself.
@@ -434,7 +436,7 @@ set by pairing; see [Pairing](#pairing-a-gate-and-a-base).
 | A pilot is counted when another one flies | Cross-talk between seats. The passes table on `/base` has an **Other seat** column that shows which other pilot was strongest at that crossing. Raise that pilot's enter threshold above the leakage, or move a pilot to another channel. |
 | The base never hears the gate after flashing | Both must run this firmware (the same LoRa protocol version), be on the same **region**, and be on the same network: a gate paired to another base ignores this one. On `/base` the Pairing card counts packets heard from another network; if that grows, the gate is paired elsewhere. Pair again (see [Pairing](#pairing-a-gate-and-a-base)). |
 | Pairing says "No gate answered" | The gate is off, on the other region, or already paired. Unpair it from its old base, or press **Accept pairing** on its own page over USB, then pair again. |
-| A receiver shows **not answering** | On the gate's page (gate on USB) type `NODES SCAN` in the terminal: it lists every address that answers (receiver *n* is `0x1n`) and whether SDA and SCL idle high. `NODES LINES` checks each wire by timing how fast it rises after the master lets go: a few µs means a powered board's pull-up is on it, `-1` means nothing is (the unused D5 is measured too, as a control that should read `-1`). Both wires fast but nothing answering: check each receiver has SDA on **D7** and SCL on **D6** (or was set up with `ROLE NODE <n> SWAP`), and its role with `ROLE?` on USB, which also says whether its I2C side started and how many polls it has seen. `NODES SWAP` swaps the master's SDA and SCL in case the cable is wired the other way round. Check the receiver's role (`ROLE?` with it on USB). |
+| A receiver shows **not answering** | On the gate's page (gate on USB) type `NODES SCAN` in the terminal: it lists every address that answers (receiver *n* answers at `0x1m` with *m* = *n* − 1, e.g. receiver 2 at `0x11`) and whether SDA and SCL idle high. `NODES LINES` checks each wire by timing how fast it rises after the master lets go: a few µs means a powered board's pull-up is on it, `-1` means nothing is (the unused D5 is measured too, as a control that should read `-1`). Both wires fast but nothing answering: check each receiver has SDA on **D7** and SCL on **D6** (or was set up with `ROLE RECEIVER <n> SWAP`), and its role with `ROLE?` on USB, which also says whether its I2C side started and how many polls it has seen. `NODES SWAP` swaps the gate's SDA and SCL in case the cable is wired the other way round. |
 | Laps are missing | A pass lost over LoRa is retransmitted until acknowledged; check the link on `/base` (RSSI, SNR, "repeats", "dropped"). |
 | The upload fails or the board will not appear | See [Flashing](#flashing): use a data cable, try another port, and use the BOOT/reset sequence. |
 | Serial terminal shows nothing from the C5 | Its USB port is silent unless the host raises DTR; open it with DTR high. |

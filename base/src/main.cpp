@@ -14,6 +14,7 @@
 //        LIVE <secs>                  (0 = stop; live levels come back as {"ev":"live",...})
 //        CAL <noise|peak> [secs]      (result comes back as {"ev":"cal",...})
 //        RXMAP <rx of pilot 1> ... <rx of pilot 8>   (0 = the gate, 1..4 = receiver node)
+//        SIMPASS <pilot>              (a test pass through the receiver that scans the pilot)
 //        PAIR <secs>                  (0 = stop; offer this base's network to unpaired gates)
 //        NET <0-254> <EU868|US915>    (move this base and its gates; 0 = the open network)
 //        INFO
@@ -352,6 +353,16 @@ void radio_send_rxmap(uint8_t gate, const uint8_t rx[LL_MAX_PILOTS]) {
     queuePkt(&m, sizeof(m), gate, 0, m.seq);
 }
 
+void radio_send_sim(uint8_t gate, uint8_t pilot) {
+    ll_sim_pkt_t m = {};
+    m.magic = LL_MAGIC_SIM;
+    m.version = LL_VERSION;
+    m.gate_id = gate;
+    m.seq = ++cfgSeq;
+    m.pilot = pilot;
+    queuePkt(&m, sizeof(m), gate, pilot, m.seq);
+}
+
 void radio_request_sync(uint8_t gate) {
     psync.used = true;
     psync.req = {};
@@ -519,6 +530,11 @@ static void handleLine(String &l) {
             uint8_t rx[8];
             for (int i = 0; i < 8; i++) rx[i] = r[i] > 4 ? 0 : (uint8_t)r[i];
             radio_send_rxmap(0xFF, rx);
+            return;
+        }
+        unsigned sp;
+        if (sscanf(l.c_str(), "SIMPASS %u", &sp) == 1 && sp >= 1 && sp <= LL_MAX_PILOTS) {
+            radio_send_sim(0xFF, (uint8_t)sp);
             return;
         }
         if (sscanf(l.c_str(), "PAIR %u", &secs) == 1) {

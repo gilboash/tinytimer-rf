@@ -38,6 +38,12 @@
   </section>
 
   <section class="card c12">
+    <div class="row" style="justify-content:space-between"><h2 style="margin:0">Receivers</h2><span class="muted" id="rxCount"></span></div>
+    <div id="rxList" style="margin-top:6px"></div>
+    <div class="help">Receiver 1 is the gate's own radio; receivers 2&ndash;5 are extra C5s on its I2C hub and appear here once the gate hears them. Each row shows the pilots that receiver scans and their level (start <b>Live levels</b> below to see it move). <b>Test pass</b> makes that receiver report a pass for the pilot, through the gate and LoRa to this page, and shows how long it took.</div>
+  </section>
+
+  <section class="card c12">
     <div class="row" style="justify-content:space-between"><h2 style="margin:0">Pilots and thresholds</h2><span class="muted" id="gateHeard">no status heard yet</span></div>
     <table style="margin-top:8px"><thead><tr><th>Pilot</th><th title="which C5 scans this pilot: the gate itself, or a receiver node on its I2C bus">Receiver</th><th>Channel</th><th class="num">Enter <span class="u2">dB</span></th><th class="num">Exit <span class="u2">dB</span></th><th>Gate has</th><th class="num" title="highest level seen while measuring noise">Noise <span class="u2">dB</span></th><th class="num" title="highest level seen while measuring the peak">Peak <span class="u2">dB</span></th><th></th></tr></thead>
     <tbody id="prows"></tbody></table>
@@ -102,6 +108,7 @@ function render() {
     tile(b.cfg_tx, 'config confirmed') + (b.cfg_tx_fail ? tile(b.cfg_tx_fail, 'config not confirmed', 'var(--bad)') : '') + (b.errors && b.errors.length ? tile(b.errors.length, 'radio errors', 'var(--bad)') : '');
   gateHeard();
   pairUi();
+  rxCard();
 }
 
 // ----- pairing -----
@@ -132,12 +139,34 @@ $('#regionBtn').onclick = () => {
   if (confirm(`Move the gate and this base to ${r === 'US915' ? 'US 915 MHz' : 'EU 868 MHz'}? Use the band allowed where you fly.`)) post('/api/lora/net', { region: r });
 };
 let gateText = '';
-function rxOnline(st) {
-  const used = [...new Set((App.cfg ? App.cfg.pilots : []).map(p => p.rx || 0).filter(r => r))].sort();
-  if (!used.length && !st.nodes) return '';
-  return ' · receivers: ' + [1, 2, 3, 4].filter(r => used.includes(r) || ((st.nodes >> (r - 1)) & 1))
-    .map(r => ((st.nodes >> (r - 1)) & 1) ? `${r} <span class="tag good">online</span>` : `${r} <span class="tag" style="color:var(--bad)">not answering</span>`).join(' ');
+function rxOnlineSet(st) {
+  const s = new Set([0]);
+  for (let r = 1; r <= 4; r++) if (st && ((st.nodes >> (r - 1)) & 1)) s.add(r);
+  return s;
 }
+function rxOnline(st) { return ''; }
+function liveLevel(n) {  // the latest LoRa live sample, if live levels are on
+  const last = lbuf[lbuf.length - 1];
+  return last && Date.now() / 1000 - last[0] < 3 && last[1][n - 1] ? last[1][n - 1] : null;
+}
+function rxCard() {
+  const st = Object.values(App.status || {})[0], on = rxOnlineSet(st);
+  const used = new Set((App.cfg ? App.cfg.pilots : []).map(p => p.rx || 0));
+  const list = [0, 1, 2, 3, 4].filter(r => r === 0 || on.has(r) || used.has(r)).map(r => ({
+    r, online: r === 0 ? (st ? true : null) : on.has(r),
+    detail: r === 0 ? 'built into the gate, with the LoRa radio' : on.has(r) ? 'on the gate\'s I2C hub' : 'assigned pilots, but the gate does not hear this receiver',
+  }));
+  $('#rxCount').textContent = st ? `${on.size} connected` : 'no status from the gate yet';
+  if (document.activeElement && document.activeElement.closest('#rxList')) return;
+  $('#rxList').innerHTML = receiversHtml(list, liveLevel, true);
+}
+$('#rxList').addEventListener('click', e => {
+  const n = +e.target.dataset.rxtest;
+  if (!n) return;
+  post('/api/gate/simpass', { pilot: n, via: 'lora' }).then(r => { if (r.error) { rxTests[n] = { t: Date.now(), text: r.error }; rxCard(); } });
+  rxTestStart(n, rxCard);
+  e.target.blur();
+});
 function gateHeard() {
   const st = Object.values(App.status || {})[0];
   $('#gateHeard').innerHTML = st ? `gate ${st.gate} · heard ${ago(st.srv_t)} ago · gate clock ${fmt(st.ms)} · min lap ${st.minlap} ms · ` +
@@ -167,7 +196,7 @@ function prows() {
     const sg = sugg[p.n];
     const rx = p.rx || 0, rxDown = rx && st && !((st.nodes >> (rx - 1)) & 1);
     return `<tr data-n="${p.n}"><td><span class="swatch" style="background:${PCOL(p.n)}"></span>${esc(p.name)}</td>
-      <td><select data-k="rx" title="${rxDown ? 'receiver ' + rx + ' is not answering the gate' : ''}" style="${rxDown ? 'color:var(--bad)' : ''}">${[0, 1, 2, 3, 4].map(r => `<option value="${r}" ${r === rx ? 'selected' : ''}>${r ? 'Receiver ' + r : 'Gate'}</option>`).join('')}</select></td>
+      <td><select data-k="rx" title="${rxDown ? rxName(rx) + ' is not answering the gate' : ''}" style="${rxDown ? 'color:var(--bad)' : ''}">${rxOptions(rx, rxOnlineSet(st))}</select></td>
       <td><select data-k="freq"><option value="0" ${!p.enabled ? 'selected' : ''}>off</option>${RACEBAND.map((f, i) => `<option value="${f}" ${p.enabled && f === p.freq ? 'selected' : ''}>R${i + 1} ${f}</option>`).join('')}</select></td>
       <td class="num"><input type="number" step="0.25" data-k="enter" value="${dbShow(sg ? sg[0] : p.enter)}"></td>
       <td class="num"><input type="number" step="0.25" data-k="exit" value="${dbShow(sg ? sg[1] : p.exit)}"></td>
@@ -220,6 +249,7 @@ $('#calApply').onclick = () => {
 // ----- passes -----
 function addPass(m) {
   if (m.source !== 'lora') return;
+  rxTestSeen(m.pilot, rxCard);
   passes.unshift(m); passes.length = Math.min(passes.length, 40); renderPasses();
 }
 function renderPasses() {

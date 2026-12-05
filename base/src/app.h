@@ -49,6 +49,7 @@ void radio_send_cal(uint8_t gate, uint8_t kind, uint8_t secs);
 void radio_send_cfg(uint8_t gate, uint8_t pilot, uint16_t freq, uint8_t enter, uint8_t exit_, bool save);
 void radio_pair(unsigned secs);
 void radio_send_rxmap(uint8_t gate, const uint8_t rx[LL_MAX_PILOTS]);
+void radio_send_sim(uint8_t gate, uint8_t pilot);
 void radio_move_net(uint8_t net, uint8_t region);
 
 // Called from web handlers (any task). Both take the engine lock.

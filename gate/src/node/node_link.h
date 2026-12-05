@@ -47,6 +47,8 @@ void node_link_scan(void);
 void node_link_swap(void);
 /* Master: rise-time test of both lines (NODES LINES): fast = a powered board pulls it up. */
 void node_link_lines(void);
+/* Master: have receiver node n inject a test pass for a pilot at its next poll. */
+bool node_link_sim(unsigned n, unsigned pilot);
 /* Master: bit n-1 set when receiver n is online. */
 uint8_t node_link_online_mask(void);
 

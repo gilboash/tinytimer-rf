@@ -60,6 +60,7 @@ static inline const char *ll_region_name(uint8_t r) { return r == LL_REGION_US91
 #define LL_MAGIC_PAIRACK 'A' /* gate -> base, on network 0: joined                 */
 #define LL_MAGIC_NET     'W' /* base -> gate: move to this network / region (ACKed like CFG) */
 #define LL_MAGIC_RXMAP   'X' /* base -> gate: which receiver scans each pilot (ACKed like CFG) */
+#define LL_MAGIC_SIM     'Z' /* base -> gate: a test pass for a pilot, through its receiver (ACKed) */
 
 #define LL_PASSES_PER_PACKET 3
 
@@ -248,6 +249,14 @@ typedef struct {
     uint8_t  region;
 } ll_net_pkt_t;
 
+typedef struct {
+    uint8_t  magic;     /* LL_MAGIC_SIM */
+    uint8_t  version;
+    uint8_t  gate_id;
+    uint16_t seq;
+    uint8_t  pilot;     /* 1..8: starts on whichever receiver scans this pilot */
+} ll_sim_pkt_t;
+
 #pragma pack(pop)
 
 #define LL_CAL_NOISE 0
@@ -269,6 +278,7 @@ _Static_assert(sizeof(ll_set_pkt_t) == 10, "ll_set_pkt_t layout");
 _Static_assert(sizeof(ll_syncreq_pkt_t) == 5, "ll_syncreq_pkt_t layout");
 _Static_assert(sizeof(ll_sync_pkt_t) == 115, "ll_sync_pkt_t layout");
 _Static_assert(sizeof(ll_rxmap_pkt_t) == 13, "ll_rxmap_pkt_t layout");
+_Static_assert(sizeof(ll_sim_pkt_t) == 6, "ll_sim_pkt_t layout");
 _Static_assert(sizeof(ll_pair_pkt_t) == 6, "ll_pair_pkt_t layout");
 _Static_assert(sizeof(ll_pairack_pkt_t) == 6, "ll_pairack_pkt_t layout");
 _Static_assert(sizeof(ll_net_pkt_t) == 7, "ll_net_pkt_t layout");

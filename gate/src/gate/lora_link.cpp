@@ -133,6 +133,8 @@ static uint32_t live_until_ms, last_live_ms;  // live level streaming window (0 
 static uint16_t live_seq;
 static volatile bool sync_pending;
 static uint16_t sync_seq;
+static uint16_t last_sim_seq;
+static bool have_sim_seq;
 /* Pairing (lap_link.h). The task owns the radio: other tasks only set requests. */
 static uint8_t net_id = LL_NET_OPEN, region = LL_REGION_DEFAULT;
 static volatile uint32_t pair_until_ms;  /* pairing window opened from USB (0 = closed) */
@@ -388,6 +390,20 @@ static void handle_rx() {
                 cfg_ack_seq = q.seq;
                 cfg_ack_pending = true;
                 status_now = true;
+            }
+        } else if (buf[0] == LL_MAGIC_SIM && len == sizeof(ll_sim_pkt_t) && buf[1] == LL_VERSION) {
+            ll_sim_pkt_t q;
+            memcpy(&q, buf, sizeof(q));
+            if ((q.gate_id == gate_id() || q.gate_id == 0xFF) && q.pilot >= 1 && q.pilot <= LL_MAX_PILOTS) {
+                bool repeat = have_sim_seq && q.seq == last_sim_seq;  /* our ACK was lost: don't pass twice */
+                have_sim_seq = true;
+                last_sim_seq = q.seq;
+                if (!repeat) {
+                    if (gate_get_rx(q.pilot)) node_link_sim(gate_get_rx(q.pilot), q.pilot);
+                    else gate_sim_pass(q.pilot);
+                }
+                cfg_ack_seq = q.seq;
+                cfg_ack_pending = true;
             }
         } else if (buf[0] == LL_MAGIC_NET && len == sizeof(ll_net_pkt_t) && buf[1] == LL_VERSION) {
             ll_net_pkt_t q;

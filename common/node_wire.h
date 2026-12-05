@@ -35,6 +35,8 @@
 #define NW_REQ_CFG      0x02   /* the request carries the seat table */
 #define NW_REQ_RESYNC   0x04   /* a write-only request: the node restarts its I2C device (clears a
                                 * half-read response left in its transmit buffer) */
+#define NW_REQ_SIM_SHIFT 4     /* flags bits 4-7: a pilot (1..8) to inject a test pass for, as if
+                                * the node had detected it (0 = none) */
 
 #pragma pack(push, 1)
 

@@ -111,6 +111,7 @@ static std::vector<CfgReq> cfg_q;
 static const uint32_t ADOPT_HOLDOFF_MS = 20000;
 static uint32_t edit_ms[8], name_edit_ms[8], set_edit_ms, rx_edit_ms;
 static bool rxmap_pending;
+static uint8_t sim_pending;  // pilot for a test pass through its receiver, 0 = none
 static int synced_rev = -1;
 static uint32_t sync_asked_ms;
 static bool want_sync;
@@ -786,6 +787,13 @@ void app_loop() {
         }
     }
     if (have_rxmap) radio_send_rxmap(gate_id(), rxmap);
+    uint8_t sim = 0;
+    {
+        Lock l;
+        sim = sim_pending;
+        sim_pending = 0;
+    }
+    if (sim) radio_send_sim(gate_id(), sim);
     NetReq netr;
     bool have_net = false;
     {
@@ -916,6 +924,12 @@ int app_post(const String &path, JsonDocument &body, String &resp) {
             if (cfg_q.size() < 16)
                 cfg_q.push_back({gate_id(), (uint8_t)n, (uint16_t)(pilots[n - 1].enabled ? pilots[n - 1].freq : 0),
                                  pilots[n - 1].enter, pilots[n - 1].exit, true});
+    } else if (path == "/api/gate/simpass") {
+        // a test pass for a pilot, started on the receiver that scans it (over LoRa)
+        int n = body["pilot"] | 0;
+        if (n < 1 || n > 8) { resp = "{\"error\":\"pilot 1-8\"}"; return 400; }
+        sim_pending = n;
+        app_term("tx:base", "test pass sent to the gate");
     } else if (path == "/api/lora/pair") {
         // {secs: 60} offers this base's network to unpaired gates; {secs: 0} stops
         int secs = constrain(body["secs"] | 60, 0, 300);

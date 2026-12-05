@@ -127,7 +127,7 @@ void web_start() {
     server.on("/api/state", HTTP_GET, [](AsyncWebServerRequest *r) { r->send(200, "application/json", app_snapshot()); });
     static const char *posts[] = {"/api/race/start", "/api/race/stop", "/api/race/reset", "/api/pilot", "/api/settings",
                                   "/api/base/cmd", "/api/gate/cmd", "/api/gate/save", "/api/gate/cal", "/api/gate/live", "/api/sim/pass",
-                                  "/api/lora/pair", "/api/lora/net"};
+                                  "/api/lora/pair", "/api/lora/net", "/api/gate/simpass"};
     for (const char *p : posts) server.on(p, HTTP_POST, post_done, nullptr, post_body);
     for (const Probe &p : PROBES)
         server.on(p.path, HTTP_GET, [&p](AsyncWebServerRequest *r) {

@@ -228,7 +228,7 @@ static bool gate_allowed(const char *line) {
                                         "CONFIG RESET", "RECAL", "LEVELFILTER MEDIAN", "LEVELFILTER EMA",
                                         "LEVELFILTER?", "PHYIDLE?", "GPIO?", "GATE?", "GATE RESET", "GATE SAVE", "LORA?", "STREAM?",
                                         "ROLE?", "NODES?", "ROLE MASTER", "NODES SCAN", "NODES SWAP", "NODES LINES", "STACKS?"};
-    static const char *const prefix[] = {"GAIN MANUAL ", "FFT ", "FILTER ", "IQCORR ", "PHYIDLE ", "THROTTLE ", "GPIO ", "PILOT ", "THRESH ", "NAME ", "RACESET ", "GATE ", "STREAM ", "SIMPASS ", "LORA ", "ROLE NODE ", "RX "};
+    static const char *const prefix[] = {"GAIN MANUAL ", "FFT ", "FILTER ", "IQCORR ", "PHYIDLE ", "THROTTLE ", "GPIO ", "PILOT ", "THRESH ", "NAME ", "RACESET ", "GATE ", "STREAM ", "SIMPASS ", "LORA ", "ROLE NODE ", "ROLE RECEIVER ", "RX "};
     for (unsigned j = 0; j < sizeof(exact) / sizeof(exact[0]); j++)
         if (!strcmp(line, exact[j])) return true;
     for (unsigned j = 0; j < sizeof(prefix) / sizeof(prefix[0]); j++)
@@ -400,6 +400,9 @@ static bool handle_gate(char *line) {
         link_text("OK\n");
     } else if (!strcmp(line, "STREAM?")) {
         link_printf("STREAM %u\n", gate_io_stream_hz());
+    } else if (sscanf(line, "SIMPASS %" SCNu32 " %c", &n, &extra) == 1 && n >= 1 && n <= GATE_SEATS && gate_get_rx(n)) {
+        /* the pilot is scanned by a receiver node: the test pass starts there */
+        link_text(node_link_sim(gate_get_rx(n), n) ? "OK\n" : "ERR sim\n");
     } else if (sscanf(line, "SIMPASS %" SCNu32 " %c", &n, &extra) == 1 && n >= 1 && n <= GATE_SEATS) {
         gate_sim_pass(n);
         link_text("OK\n");
@@ -421,21 +424,31 @@ static bool handle_gate(char *line) {
         reply_send();
     } else if (!strcmp(line, "ROLE?")) {
         if (!node_link_role()) {
-            link_printf("ROLE {\"role\":0}\n");
+            link_printf("ROLE {\"role\":0,\"receiver\":1}\n");
         } else {
             const char *i2c;
             bool task;
             uint32_t rx, tx, bad;
             node_link_node_status(&i2c, &task, &rx, &tx, &bad);
-            link_printf("ROLE {\"role\":%u,\"swapped\":%d,\"addr\":\"0x%02x\",\"i2c\":\"%s\",\"task\":%d,\"requests\":%" PRIu32
+            link_printf("ROLE {\"role\":%u,\"receiver\":%u,\"swapped\":%d,\"addr\":\"0x%02x\",\"i2c\":\"%s\",\"task\":%d,\"requests\":%" PRIu32
                         ",\"reads\":%" PRIu32 ",\"refused\":%" PRIu32 "}\n",
-                        node_link_role(), node_link_node_swapped(), NW_ADDR_BASE + node_link_role(), i2c, task, rx, tx, bad);
+                        node_link_role(), node_link_role() + 1u, node_link_node_swapped(), NW_ADDR_BASE + node_link_role(), i2c, task, rx, tx, bad);
         }
     } else if (!strcmp(line, "NODES?")) {
         reply_add("NODES {");
         reply_nodes();
         reply_add("}\n");
         reply_send();
+    } else if (sscanf(line, "ROLE RECEIVER %" SCNu32 " %c", &a, &extra) >= 1 && a >= 1 && a <= GATE_MAX_NODES + 1) {
+        /* ROLE RECEIVER <1-5> [SWAP]: the numbers the pages show. Receiver 1 is the master (the
+         * gate's own radio), receivers 2..5 are nodes 1..4. */
+        uint8_t r = (uint8_t)(a - 1);
+        if (r && strstr(line, " SWAP")) r |= 0x80;
+        esp_err_t e = node_link_save_role(r);
+        if (e != ESP_OK) { link_printf("ERR role %s\n", esp_err_to_name(e)); return true; }
+        link_printf("OK restarting as receiver %u\n", (unsigned)a);
+        vTaskDelay(pdMS_TO_TICKS(200));
+        esp_restart();
     } else if (!strcmp(line, "ROLE MASTER") || (sscanf(line, "ROLE NODE %" SCNu32 " %c", &a, &extra) >= 1 && a >= 1 && a <= GATE_MAX_NODES)) {
         /* ROLE MASTER | ROLE NODE <1-4> [SWAP]: saved, then the board restarts into it. SWAP: this
          * receiver's SDA is on D6 and SCL on D7. */

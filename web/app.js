@@ -88,3 +88,49 @@ function header(active) {
     <nav><a href="/" class="${active === 'race' ? 'on' : ''}">Race</a><a href="/gate" class="${active === 'gate' ? 'on' : ''}">Gate debug</a><a href="/base" class="${active === 'base' ? 'on' : ''}">Base station</a></nav>
     <div class="chips" id="chips"></div></header></div>`);
 }
+
+// ---------------------------------------------------------------- receivers ----
+// Shared by /base and /gate. Internally a pilot's receiver is 0 (the gate's own radio) or 1..4 (a
+// receiver node on the gate's I2C bus); the pages number them 1..5: Receiver 1 is the gate.
+const rxName = r => r ? `Receiver ${r + 1}` : 'Receiver 1 · in the gate';
+// Dropdown options: Receiver 1 always, the others only while connected, plus the current choice
+// even if it is not connected right now (so the page never hides where a pilot is assigned).
+function rxOptions(cur, online) {
+  const rs = [0, 1, 2, 3, 4].filter(r => r === 0 || online.has(r) || r === cur);
+  return rs.map(r => `<option value="${r}" ${r === cur ? 'selected' : ''}>${rxName(r)}${r && !online.has(r) ? ' (not connected)' : ''}</option>`).join('');
+}
+// One row per receiver. rx: {r, online, detail}; pilots: App.cfg.pilots; level(n): level code or null.
+const rxTests = {};  // pilot -> {t, row}: a test pass in flight
+function receiversHtml(list, level, canTest) {
+  return list.map(x => {
+    const ps = (App.cfg ? App.cfg.pilots : []).filter(p => (p.rx || 0) === x.r && p.enabled);
+    const state = x.online === null ? '' : x.online ? '<span class="tag good">connected</span>' : '<span class="tag" style="color:var(--bad)">not answering</span>';
+    const rows = ps.map(p => {
+      const lv = level(p.n), en = p.enter || 64;
+      const pct = lv == null ? 0 : Math.min(100, lv / Math.max(en, 1) * 75);
+      const t = rxTests[p.n];
+      return `<div class="row" style="gap:10px;margin-top:6px;align-items:center">
+        <span style="min-width:150px"><span class="swatch" style="background:${PCOL(p.n)}"></span>P${p.n} ${esc(p.name)} <span class="muted">${p.freq}</span></span>
+        <span class="mono" style="min-width:64px;text-align:right">${lv == null ? '–' : dbShow(lv).toFixed(1) + ' dB'}</span>
+        <span style="flex:1;min-width:80px;height:8px;border-radius:4px;background:var(--grid);position:relative;overflow:hidden">
+          <span style="position:absolute;left:0;top:0;bottom:0;width:${pct}%;background:${PCOL(p.n)}"></span>
+          <span title="enter" style="position:absolute;left:75%;top:0;bottom:0;width:2px;background:var(--ink2)"></span></span>
+        ${canTest ? `<button data-rxtest="${p.n}">Test pass</button>` : ''}
+        <span class="muted" style="min-width:120px">${t ? t.text : ''}</span></div>`;
+    }).join('');
+    return `<div style="padding:10px 0;border-top:1px solid var(--grid)">
+      <div class="row" style="justify-content:space-between"><b>${rxName(x.r)}</b><span>${state}</span></div>
+      ${x.detail ? `<div class="muted mono" style="margin-top:2px">${x.detail}</div>` : ''}
+      ${rows || '<div class="muted" style="margin-top:6px">No pilots on this receiver. Pick it in the pilot table\'s Receiver column.</div>'}</div>`;
+  }).join('');
+}
+// A test pass: remember when it was asked for; the pass event for that pilot closes it.
+function rxTestStart(n, rerender) {
+  rxTests[n] = { t: Date.now(), text: 'waiting…' };
+  rerender();
+  setTimeout(() => { const t = rxTests[n]; if (t && t.text === 'waiting…') { t.text = 'no pass seen'; rerender(); } }, 8000);
+}
+function rxTestSeen(n, rerender) {
+  const t = rxTests[n];
+  if (t && t.text === 'waiting…') { t.text = `✓ pass after ${((Date.now() - t.t) / 1000).toFixed(1)} s`; rerender(); }
+}

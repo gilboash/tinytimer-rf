@@ -168,6 +168,8 @@ static void node_task(void *arg) {
                 apply_cfg(&r);
                 cfg_rev = r.cfg_rev;
             }
+            uint8_t sim = r.hdr.flags >> NW_REQ_SIM_SHIFT;
+            if (sim >= 1 && sim <= NW_SEATS) gate_sim_pass(sim);  /* reaches the master like a real pass */
             if (r.hdr.flags & NW_REQ_RESYNC) {  /* drop a half-read response: restart the device */
                 i2c_del_slave_device(slv);
                 slave_open();
@@ -199,6 +201,7 @@ typedef struct {
     nw_seat_t sent[NW_SEATS];
     uint16_t sent_min_lap;
     uint8_t fails;
+    volatile uint8_t sim;  /* pilot to inject a test pass for at the next poll (0 = none) */
     node_status_t st;
 } peer_t;
 
@@ -237,7 +240,8 @@ static void poll_node(unsigned n, uint8_t *req_id) {
     cfg.cfg_rev = q->rev;
     uint8_t out[sizeof(nw_req_cfg_t)], in[sizeof(nw_resp_t)];
     uint8_t id = ++*req_id;
-    size_t len = np_build_req(id, &q->peer, q->node_rev != q->rev ? &cfg : NULL, 0, out);
+    uint8_t sim = q->sim;
+    size_t len = np_build_req(id, &q->peer, q->node_rev != q->rev ? &cfg : NULL, (uint8_t)(sim << NW_REQ_SIM_SHIFT), out);
     esp_err_t e = i2c_master_transmit_receive(q->dev, out, len, in, sizeof(in), XFER_TIMEOUT_MS);
     uint32_t now = now_ms();
     if (e != ESP_OK) {
@@ -255,6 +259,7 @@ static void poll_node(unsigned n, uint8_t *req_id) {
         mark_failed(n);
         return;
     }
+    if (sim && q->sim == sim) q->sim = 0;  /* delivered */
     np_got_t got[NW_PASSES];
     unsigned ng = np_take(&q->peer, &r, now, got);
     for (unsigned k = 0; k < ng; k++)
@@ -392,6 +397,12 @@ void node_link_scan(void) {
         if (i2c_master_probe(bus, a, 20) == ESP_OK)
             n += (size_t)snprintf(found + n, sizeof(found) - n, "%s\"0x%02x\"", n ? "," : "", a);
     link_printf("SCAN {\"sda\":%d,\"scl\":%d,\"found\":[%s]}\n", sda, scl, found);
+}
+
+bool node_link_sim(unsigned n, unsigned pilot) {
+    if (!peers || n < 1 || n > GATE_MAX_NODES || pilot < 1 || pilot > NW_SEATS) return false;
+    peers[n].sim = (uint8_t)pilot;
+    return true;
 }
 
 void node_link_status(node_status_t out[GATE_MAX_NODES + 1]) {

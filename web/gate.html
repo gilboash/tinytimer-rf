@@ -35,15 +35,15 @@
 
   <section class="card c6"><h2>Gate node</h2><div class="mono" id="gateInfo">no data</div></section>
   <section class="card c6">
-    <h2>Receivers</h2>
-    <div class="mono" id="nodeInfo">no data</div>
+    <div class="row" style="justify-content:space-between"><h2 style="margin:0">Receivers</h2><span class="muted" id="rxCount"></span></div>
+    <div id="rxList" style="margin-top:6px">no data (gate not on USB)</div>
     <h2 style="margin-top:16px">This board's role</h2>
     <div class="row">
-      <label class="field">Role<select id="roleSel"><option value="0">Master (gate with LoRa)</option><option value="1">Receiver 1</option><option value="2">Receiver 2</option><option value="3">Receiver 3</option><option value="4">Receiver 4</option></select></label>
+      <label class="field">Role<select id="roleSel"><option value="0">Receiver 1 · the gate (LoRa)</option><option value="1">Receiver 2</option><option value="2">Receiver 3</option><option value="3">Receiver 4</option><option value="4">Receiver 5</option></select></label>
       <button id="roleBtn" style="align-self:end">Set role and restart</button>
     </div>
     <div class="muted" id="roleMsg" style="margin-top:6px"></div>
-    <div class="help">Set this once per board while it is on USB. The <b>master</b> is the board with the LoRa module; it scans the pilots set to <b>Gate</b> and polls receivers 1&ndash;4 over I2C for the rest. A <b>receiver</b> scans the pilots assigned to it in the <b>Receiver</b> column and needs no setup beyond its number.</div>
+    <div class="help">Set this once per board while it is on USB. <b>Receiver 1</b> is the gate itself (the board with the LoRa module); it scans its own pilots and polls receivers 2&ndash;5 over I2C. Every other C5 gets the next free number and scans the pilots assigned to it in the <b>Receiver</b> column. <b>Test pass</b> makes a receiver report a pass for one of its pilots, end to end.</div>
   </section>
   <section class="card c6"><h2>LoRa</h2><div class="mono" id="loraInfo">no data</div><div class="mono muted" id="statusInfo" style="margin-top:8px"></div>
     <h2 style="margin-top:16px">Pairing</h2>
@@ -84,7 +84,7 @@ function pilotRows() {
     <td><button class="pilotbtn ${p.n === sel ? 'sel' : ''}" data-pick="${p.n}" style="--c:${PCOL(p.n)}">P${p.n}</button></td>
     <td>${esc(p.name)}</td>
     <td class="num mono" id="lv${p.n}">–</td>
-    <td><select data-k="rx">${[0, 1, 2, 3, 4].map(r => `<option value="${r}" ${r === (p.rx || 0) ? 'selected' : ''}>${r ? 'Receiver ' + r : 'Gate'}</option>`).join('')}</select></td>
+    <td><select data-k="rx">${rxOptions(p.rx || 0, gateRxOnline())}</select></td>
     <td><select data-k="freq">${RACEBAND.map((f, i) => `<option value="${f}" ${f === p.freq ? 'selected' : ''}>R${i + 1} ${f}</option>`).join('')}</select>
       <label class="check"><input type="checkbox" data-k="enabled" ${p.enabled ? 'checked' : ''}>on</label></td>
     <td class="num"><input type="number" step="0.25" data-k="enter" value="${dbShow(p.enter)}"></td>
@@ -123,22 +123,45 @@ function logLine(m) {
   el.appendChild(d); while (el.childElementCount > 300) el.firstChild.remove();
   if (stick) el.scrollTop = el.scrollHeight;
 }
+function gateRxOnline() {
+  const s = new Set([0]);
+  ((App.gate.gate && App.gate.gate.nodes) || []).forEach(nd => { if (nd.online) s.add(nd.n); });
+  return s;
+}
+function usbLevel(n) {
+  return lastLevels && lastLevels.l && lastLevels.l[n - 1] ? Math.max(lastLevels.l[n - 1], (lastLevels.h || [])[n - 1] || 0) : null;
+}
 function nodeUi() {
   const g = App.gate.gate;
-  if (!g) { $('#nodeInfo').textContent = 'no data (gate not on USB)'; return; }
+  if (!g) { $('#rxList').textContent = 'no data (gate not on USB)'; $('#rxCount').textContent = ''; return; }
   if (document.activeElement !== $('#roleSel')) $('#roleSel').value = String(g.role || 0);
-  if (g.role) { $('#nodeInfo').innerHTML = `This board is <b>receiver ${g.role}</b> (I2C address 0x${(0x10 + g.role).toString(16)}). It scans what the master assigns to it.`; return; }
-  const assigned = r => (g.pilots || []).filter(p => p.rx === r && p.freq).map(p => 'P' + p.n);
-  const rows = (g.nodes || []).filter(nd => nd.assigned || nd.online).map(nd =>
-    `receiver ${nd.n}: ${nd.online ? '<span style="color:var(--good)">online</span>' : '<span style="color:var(--bad)">not answering</span>'}` +
-    ` · pilots ${assigned(nd.n).join(' ') || '–'} · polls ${nd.ok} ok, ${nd.errors} failed`);
-  $('#nodeInfo').innerHTML = `This board is the <b>master</b>; it scans ${assigned(0).join(' ') || 'no pilots'} itself.<br>` +
-    (rows.length ? rows.join('<br>') : 'No receivers on the I2C bus. Set a pilot\'s Receiver to use one.');
+  if (g.role) {
+    $('#rxCount').textContent = '';
+    $('#rxList').innerHTML = `This board is <b>receiver ${g.role + 1}</b>. It scans the pilots the gate (receiver 1) assigns to it.`;
+    return;
+  }
+  const on = gateRxOnline(), used = new Set((App.cfg ? App.cfg.pilots : []).map(p => p.rx || 0));
+  const list = [0, 1, 2, 3, 4].filter(r => r === 0 || on.has(r) || used.has(r)).map(r => {
+    const nd = (g.nodes || []).find(x => x.n === r);
+    return { r, online: r === 0 ? true : on.has(r),
+      detail: r === 0 ? 'built into this gate' : nd ? `I2C 0x${(0x10 + r).toString(16)} · polls ${nd.ok} answered, ${nd.errors} failed` +
+        (nd.ago_ms >= 0 ? ` · last answer ${nd.ago_ms < 1000 ? nd.ago_ms + ' ms' : (nd.ago_ms / 1000).toFixed(0) + ' s'} ago` : ' · never answered') : '' };
+  });
+  $('#rxCount').textContent = `${on.size} connected`;
+  if (document.activeElement && document.activeElement.closest('#rxList')) return;
+  $('#rxList').innerHTML = receiversHtml(list, usbLevel, true);
 }
+$('#rxList').addEventListener('click', e => {
+  const n = +e.target.dataset.rxtest;
+  if (!n) return;
+  post('/api/gate/simpass', { pilot: n }).then(r => { if (r.error) { rxTests[n] = { t: Date.now(), text: r.error }; nodeUi(); } });
+  rxTestStart(n, nodeUi);
+  e.target.blur();
+});
 $('#roleBtn').onclick = async () => {
   const r = +$('#roleSel').value;
-  if (!confirm(r ? `Make this board receiver ${r}? It restarts, stops using LoRa and waits for the master.` : 'Make this board the master? It restarts.')) return;
-  const res = await post('/api/gate/cmd', { line: r ? `ROLE NODE ${r}` : 'ROLE MASTER' });
+  if (!confirm(r ? `Make this board receiver ${r + 1}? It restarts, stops using LoRa and waits for the gate.` : 'Make this board receiver 1, the gate? It restarts.')) return;
+  const res = await post('/api/gate/cmd', { line: `ROLE RECEIVER ${r + 1}` });
   $('#roleMsg').textContent = res.error || 'restarting…';
 };
 function gatePairUi(l) {
@@ -250,6 +273,7 @@ onMsg(m => {
   else if (m.type === 'term') logLine(m);
   else if (m.type === 'gate') { pilotRows(); infoCards(); }
   else if (m.type === 'lora' || m.type === 'devices' || m.type === 'status') infoCards();
+  else if (m.type === 'pass') rxTestSeen(m.pilot, nodeUi);
   else if (m.type === 'levels' && !paused) {
     const d = m.d; lastLevels = d; cross = d.c; enabledMask = d.e;
     d.l.forEach((v, i) => { const b = buf[i + 1]; b.push([d.srv_t, v]); if (b.length > MAXKEEP * 12) b.splice(0, 100); });
@@ -259,6 +283,7 @@ onMsg(m => {
   }
 });
 setInterval(() => { if (cal) calSample(0); }, 250);
+setInterval(nodeUi, 1000);  /* receiver levels and poll counts */
 setInterval(() => { document.querySelectorAll('.unit').forEach(e => e.textContent = levelUnit()); document.querySelectorAll('.u2').forEach(e => e.textContent = levelShort()); }, 1000);
 </script>
 </body></html>
