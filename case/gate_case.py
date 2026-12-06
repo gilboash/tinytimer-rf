@@ -42,8 +42,8 @@ RX_PINS = 8.5           # receiver: header pins (plastic + pins) under its PCB (
                         # you have none or cut them off (the receivers only use 4 soldered wires)
 RX_TOP = 4.5            # receiver: PCB underside to the top of its tallest part (shield can, USB-C)
 GATE_PINS = RX_PINS     # gate: the module's legs under its PCB (same as the receivers')
-GATE_HEIGHT = 28.5      # gate: from the tips of the legs to the top of the C5 (USB-C / shield); read off the
-                        # caliper scale in the photos as 28-29 mm
+GATE_HEIGHT = 21.0      # gate: from the tips of the legs to the top of the C5 (USB-C / shield) (measured 21;
+                        # the stack is 21 long without the USB-C socket, 23 with it)
 HOOK = 0.8              # how far a clip reaches over the back edge of a PCB
 GATE_POST_BACK = 0.7    # the gate's back post sits this much further back (its stack is a bit longer)
 POST_T = 2.2            # thickness of the springy back posts (front to back)

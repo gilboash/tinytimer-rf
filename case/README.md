@@ -43,7 +43,7 @@ then `python3 case/gate_case.py`):
 | Parameter | Default | What to measure |
 |---|---|---|
 | `BOARD_W`, `BOARD_L` | 17.8, 21.0 mm (measured) | the C5 board outline, without the USB-C socket |
-| `GATE_HEIGHT` | 28.5 mm (caliper scale read as 28–29) | the gate, from the tips of its legs to the top of the C5's USB-C |
+| `GATE_HEIGHT` | 21 mm (measured) | the gate, from the tips of its legs to the top of the C5's USB-C |
 | `GATE_PINS` | = `RX_PINS` | the LoRa module's legs under its PCB |
 | `RX_PINS` | 8.5 mm (measured) | header (plastic + pins) under a receiver; 0 if it has none. Cutting them off lowers the box ~6 mm |
 | `RX_TOP` | 4.5 mm | a receiver: underside of its PCB to the top of its shield can |
