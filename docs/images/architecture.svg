@@ -1,45 +1,59 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 360" font-family="-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 420" font-family="-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2a78d6"/></marker>
-    <style>.b{fill:#fff;stroke:#0b0b0b;stroke-width:2;rx:12}.h{font-weight:700;font-size:19px;fill:#0b0b0b}.t{font-size:14px;fill:#333}.s{font-size:13px;fill:#2a78d6;font-weight:600}.d{fill:#f2f2ef;stroke:#9a9a94;stroke-width:1.5;rx:12;stroke-dasharray:6 4}</style>
+    <style>.b{fill:#fff;stroke:#0b0b0b;stroke-width:2;rx:12}.h{font-weight:700;font-size:19px;fill:#0b0b0b}.t{font-size:14px;fill:#333}.s{font-size:13px;fill:#2a78d6;font-weight:600}.d{fill:#f2f2ef;stroke:#9a9a94;stroke-width:1.5;rx:12;stroke-dasharray:6 4}.r{fill:#fff;stroke:#0b0b0b;stroke-width:1.5;rx:8}.rh{font-weight:700;font-size:14px;fill:#0b0b0b}.rt{font-size:12px;fill:#444}</style>
   </defs>
-  <rect width="980" height="360" fill="#fafaf8"/>
+  <rect width="1160" height="420" fill="#fafaf8"/>
   <!-- quads -->
-  <g font-size="13" fill="#555"><text x="40" y="52">5.8 GHz video from up to 8 quads</text></g>
-  <path d="M150 62 q0 22 0 40" stroke="#555" stroke-width="2" fill="none" stroke-dasharray="4 4" marker-end="url(#a)"/>
-  <!-- gate -->
-  <rect class="b" x="30" y="110" width="270" height="170"/>
-  <text class="h" x="50" y="144">Gate</text>
-  <text class="t" x="50" y="170">XIAO ESP32-C5 + Wio-SX1262</text>
-  <text class="t" x="50" y="196">scans 8 pilot channels (SDR)</text>
-  <text class="t" x="50" y="218">detects crossings, per-pilot thresholds</text>
-  <text class="t" x="50" y="240">keeps names + settings in flash</text>
-  <text class="t" x="50" y="262">powered from a power bank</text>
+  <text x="40" y="52" font-size="13" fill="#555">5.8 GHz video from up to 8 quads, picked up by every receiver's antenna</text>
+  <path d="M250 62 q0 14 0 28" stroke="#555" stroke-width="2" fill="none" stroke-dasharray="4 4" marker-end="url(#a)"/>
+  <!-- gate unit -->
+  <rect class="b" x="20" y="95" width="470" height="275"/>
+  <text class="h" x="40" y="122">Gate unit</text>
+  <text class="t" x="150" y="122" font-size="13">one case, one power bank</text>
+  <!-- master -->
+  <rect class="r" x="40" y="135" width="430" height="70"/>
+  <text class="rh" x="54" y="156">Receiver 1 = the master</text>
+  <text class="rt" x="54" y="175">XIAO C5 + Wio-SX1262: the LoRa link, settings in flash,</text>
+  <text class="rt" x="54" y="192">pass logic, and it scans its own pilots too</text>
+  <!-- hub -->
+  <path d="M255 205 L255 222" stroke="#2a78d6" stroke-width="2.5" fill="none"/>
+  <rect x="40" y="222" width="430" height="30" rx="8" fill="#e8f0fb" stroke="#2a78d6" stroke-width="2"/>
+  <text class="s" x="54" y="242">STEMMA QT hub: I2C (SDA, SCL) + 5 V + GND</text>
+  <!-- receivers -->
+  <g>
+    <path d="M90 252 L90 270 M200 252 L200 270 M310 252 L310 270 M420 252 L420 270" stroke="#2a78d6" stroke-width="2.5" fill="none"/>
+    <rect class="r" x="40" y="270" width="100" height="62"/><text class="rh" x="50" y="292">Receiver 2</text><text class="rt" x="50" y="309">C5, scans</text><text class="rt" x="50" y="323">its pilots</text>
+    <rect class="r" x="150" y="270" width="100" height="62"/><text class="rh" x="160" y="292">Receiver 3</text><text class="rt" x="160" y="309">C5, scans</text><text class="rt" x="160" y="323">its pilots</text>
+    <rect class="r" x="260" y="270" width="100" height="62"/><text class="rh" x="270" y="292">Receiver 4</text><text class="rt" x="270" y="309">C5, scans</text><text class="rt" x="270" y="323">its pilots</text>
+    <rect x="370" y="270" width="100" height="62" rx="8" fill="#f2f2ef" stroke="#9a9a94" stroke-width="1.5" stroke-dasharray="5 4"/><text class="rh" x="380" y="292" fill="#666">Receiver 5</text><text class="rt" x="380" y="309">optional,</text><text class="rt" x="380" y="323">the 5th C5</text>
+  </g>
+  <text class="t" x="40" y="355" font-size="12" fill="#555">each pilot is scanned by one receiver, set on the pages</text>
   <!-- lora -->
-  <path d="M300 195 L395 195" stroke="#2a78d6" stroke-width="3" fill="none" marker-end="url(#a)" marker-start="url(#a)"/>
-  <text class="s" x="304" y="180">LoRa</text><text class="s" x="304" y="216">868 MHz</text>
+  <path d="M490 200 L580 200" stroke="#2a78d6" stroke-width="3" fill="none" marker-end="url(#a)" marker-start="url(#a)"/>
+  <text class="s" x="498" y="185">LoRa</text><text class="s" x="498" y="221">868 MHz</text>
   <!-- base -->
-  <rect class="b" x="400" y="110" width="270" height="170"/>
-  <text class="h" x="420" y="144">Base</text>
-  <text class="t" x="420" y="170">XIAO ESP32-S3 + Wio-SX1262</text>
-  <text class="t" x="420" y="196">ACKs passes, runs the race engine</text>
-  <text class="t" x="420" y="218">WiFi hotspot + captive portal</text>
-  <text class="t" x="420" y="240">serves the pages from its flash</text>
-  <text class="t" x="420" y="262">no computer needed at the track</text>
+  <rect class="b" x="585" y="115" width="270" height="170"/>
+  <text class="h" x="605" y="149">Base</text>
+  <text class="t" x="605" y="175">XIAO ESP32-S3 + Wio-SX1262</text>
+  <text class="t" x="605" y="201">ACKs passes, runs the race</text>
+  <text class="t" x="605" y="223">WiFi hotspot + captive portal</text>
+  <text class="t" x="605" y="245">serves the pages from its flash</text>
+  <text class="t" x="605" y="267">no computer needed at track</text>
   <!-- wifi -->
-  <path d="M670 160 L760 120" stroke="#2a78d6" stroke-width="3" fill="none" marker-end="url(#a)" marker-start="url(#a)"/>
-  <text class="s" x="690" y="118">WiFi</text>
-  <rect class="b" x="765" y="60" width="190" height="100"/>
-  <text class="h" x="783" y="92">Phones</text>
-  <text class="t" x="783" y="116">join tinytimer_breaking</text>
-  <text class="t" x="783" y="138">race page · base page</text>
-  <!-- mac -->
-  <path d="M670 240 L760 270" stroke="#9a9a94" stroke-width="2.5" fill="none" stroke-dasharray="6 4" marker-end="url(#a)" marker-start="url(#a)"/>
-  <text x="690" y="276" font-size="13" fill="#777">USB</text>
-  <rect class="d" x="765" y="225" width="190" height="100"/>
-  <text class="h" x="783" y="257" fill="#555">Computer</text>
-  <text class="t" x="783" y="281">optional: lapserver.py</text>
-  <text class="t" x="783" y="303">debug dashboards over USB</text>
-  <path d="M300 255 Q530 345 765 300" stroke="#9a9a94" stroke-width="2.5" fill="none" stroke-dasharray="6 4" marker-end="url(#a)"/>
-  <text x="440" y="338" font-size="13" fill="#777">USB (live signal graph, flashing)</text>
+  <path d="M855 165 L905 130" stroke="#2a78d6" stroke-width="3" fill="none" marker-end="url(#a)" marker-start="url(#a)"/>
+  <text class="s" x="855" y="128">WiFi</text>
+  <rect class="b" x="910" y="65" width="230" height="100"/>
+  <text class="h" x="928" y="97">Phones</text>
+  <text class="t" x="928" y="121">join tinytimer_breaking</text>
+  <text class="t" x="928" y="143">race page · base page</text>
+  <!-- computer -->
+  <path d="M855 245 L905 275" stroke="#9a9a94" stroke-width="2.5" fill="none" stroke-dasharray="6 4" marker-end="url(#a)" marker-start="url(#a)"/>
+  <text x="860" y="283" font-size="13" fill="#777">USB</text>
+  <rect class="d" x="910" y="230" width="230" height="100"/>
+  <text class="h" x="928" y="262" fill="#555">Computer</text>
+  <text class="t" x="928" y="286">optional: lapserver.py</text>
+  <text class="t" x="928" y="308">debug dashboards over USB</text>
+  <path d="M490 330 Q700 410 910 312" stroke="#9a9a94" stroke-width="2.5" fill="none" stroke-dasharray="6 4" marker-end="url(#a)"/>
+  <text x="640" y="395" font-size="13" fill="#777">USB on the master (live signal graph, flashing)</text>
 </svg>

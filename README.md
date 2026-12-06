@@ -2,23 +2,24 @@
 
 <img src="web/breaking_carbon.jpg" alt="Breaking Carbon" height="80">
 
-**Analog FPV lap timing for up to 8 pilots, on two coin-sized boards.**
-A tiny gate listens to the pilots' 5.8 GHz video channels, a tiny base station receives the laps
-over LoRa and turns itself into a WiFi hotspot, and any phone that joins gets the race page. No laptop,
-no wiring to the track.
+**Analog FPV lap timing for up to 8 pilots, with a gate you can grow.**
+The **gate** listens to the pilots' 5.8 GHz video channels: one XIAO ESP32-C5 does it alone, or add up to four more
+C5 **receivers** on a small I2C hub so every pilot is sampled more often. A tiny **base** station receives the laps over
+LoRa and turns itself into a WiFi hotspot, and any phone that joins gets the race page. No laptop, no wiring to the track.
 
 <p>
   <img src="docs/images/race-page.png" alt="The race page on a phone" height="520">
   &nbsp;&nbsp;
-  <img src="docs/images/cases.jpg" alt="The gate and the base in their printed cases" height="520">
+  <img src="docs/images/gate-case-and-base.jpg" alt="The multi-receiver gate in its printed case, next to the base" height="520">
 </p>
 
-*Left: the race page on a phone (demo data). Right: the gate and the base in their 3D-printed cases.*
+*Left: the race page on a phone (demo data). Right: the gate unit (four C5s in one printed case, each with its own
+antenna) next to the base.*
 
 - [How it works](#how-it-works)
 - [What you need](#what-you-need) · [Parts](#parts) · [Tools](#tools) · [Software](#software)
-- [Assembly](#assembly) · [The gate](#the-gate) · [The base](#the-base) · [Antennas](#antennas-read-this-first)
-- [Flashing](#flashing)
+- [Assembly](#assembly) · [Antennas](#antennas-read-this-first) · [The gate (master)](#the-gate-receiver-1-the-master) · [Receivers and hub](#the-receivers-and-the-hub) · [The gate case](#the-gate-case) · [The base](#the-base)
+- [Flashing](#flashing) (flash first, then the hub)
 - [First run](#first-run)
 - [Using it](#using-it) · [Race logic](#race-logic) · [Levels and thresholds](#levels-and-thresholds) · [Where settings live](#where-settings-live)
 - [Troubleshooting](#troubleshooting)
@@ -32,10 +33,11 @@ no wiring to the track.
 
 | Piece | What it does |
 |---|---|
-| **Gate** (XIAO ESP32-C5 + Wio-SX1262) | Uses the C5's WiFi radio as a software-defined receiver to measure up to 8 video channels at once. Detects each quad crossing, stamps it with its own clock, and sends it over LoRa. Keeps the pilot names, channels, thresholds and race options in its own flash. Needs only 5 V (a power bank). |
-| **Base** (XIAO ESP32-S3 + Wio-SX1262) | Receives and acknowledges the gate's packets, runs the race (laps, hole shot, standings), and serves the web pages from its flash over its own open WiFi network **`tinytimer_breaking`**. A captive portal opens the page when a phone joins. |
+| **Gate unit** | One box with up to five C5 boards on a shared I2C hub. The **master** (receiver 1: XIAO ESP32-C5 + Wio-SX1262) owns the LoRa link, the pilot names, channels, thresholds and race options in its own flash, and the pass logic. The **receivers** (receivers 2 to 5, plain XIAO ESP32-C5s) each scan only the pilots they are given and report their levels to the master over I2C. A gate with the master alone works too. One 5 V power bank on the master's USB-C powers all of it. |
+| **Receivers** | The C5's WiFi radio used as a software-defined receiver. One C5 visits all 8 video channels about 50 times a second each; split the pilots over several and every pilot is sampled several times more often. Each pilot is scanned by exactly one receiver, chosen on the pages. |
+| **Base** (XIAO ESP32-S3 + Wio-SX1262) | Receives and acknowledges the gate's packets, runs the race (laps, hole shot, standings), and serves the web pages from its flash over its own open WiFi network **`tinytimer_breaking`**. A captive portal opens the page when a phone joins. To the base the whole gate unit is still one gate with 8 pilots. |
 | **Phones** | Join the hotspot and use the race page. Voice call-outs, lap beeps and the round history run in the phone's browser. |
-| **Computer** (optional) | `server/lapserver.py` reads the gate and the base over USB and serves the same pages plus a live signal graph, for tuning and debugging. |
+| **Computer** (optional) | `server/lapserver.py` reads the master and the base over USB and serves the same pages plus a live signal graph, for tuning and debugging. |
 
 Lap times are exact: the difference of two stamps from the gate's own clock, so radio delay never touches them.
 
@@ -45,18 +47,23 @@ Lap times are exact: the difference of two stamps from the gate's own clock, so 
 
 ### Parts
 
-For one gate and one base:
+For one base and a gate unit of a master and three receivers (the one in the photos and in the printed case); take
+fewer C5s and no hub for a single-C5 gate.
 
 | Qty | Part | Used for | Notes |
 |---:|---|---|---|
-| 1 | **Seeed Studio XIAO ESP32-C5** | gate | The 5 GHz capable one. It has **B** (boot) and **R** (reset) buttons and a USB-C port. |
-| 1 | **Seeed Wio-SX1262 for XIAO** (LoRa module, V1.0), the model to use for the gate. Listed as *"Seeed Wio-SX1262 for XIAO Series (XIAO NRF52840 / XIAO ESP32S3) 868MHz LoRa Module 915MHz, Semtech SX1262 chip 862-930MHz"* | gate | The loose module with a pin row on each side underneath and a socket row on top for the C5 to plug into (see the photos and [the straight stack](#the-gate)). It came with an S3 kit originally, but it is the same board and works with the C5. 868 MHz / 915 MHz versions exist; the firmware runs 868.1 MHz (EU) or 915 MHz (US), chosen on the pages. About US $9 from AliExpress (price seen 2026-12-06; the listing was sold out that day, so look for the same name from Seeed or another shop). |
+| 1 to 5 (4 in the case) | **Seeed Studio XIAO ESP32-C5** | the master and the receivers | The 5 GHz capable one. It has **B** (boot) and **R** (reset) buttons and a USB-C port. One is the master, the rest are receivers; they all run the same firmware. |
+| 1 | **Seeed Wio-SX1262 for XIAO** (LoRa module, V1.0), the model to use for the master. Listed as *"Seeed Wio-SX1262 for XIAO Series (XIAO NRF52840 / XIAO ESP32S3) 868MHz LoRa Module 915MHz, Semtech SX1262 chip 862-930MHz"* | master | The loose module with a pin row on each side underneath and a socket row on top for the C5 to plug into (see the photos and [the straight stack](#the-gate-receiver-1-the-master)). It came with an S3 kit originally, but it is the same board and works with the C5. 868 MHz / 915 MHz versions exist; the firmware runs 868.1 MHz (EU) or 915 MHz (US), chosen on the pages. About US $9 from AliExpress (price seen 2026-12-06; the listing was sold out that day, so look for the same name from Seeed or another shop). |
+| 1 | **STEMMA QT / Qwiic 5-port hub** (e.g. Adafruit 5625; the AliExpress *"5-Port Passive Hub Board with JST SH 1 Connector, Qwiic / Stemma QT"* at about US $4 is the same design) | the I2C bus | All five ports are wired in parallel; 25.6 × 17.8 mm with a mounting hole in each corner, which the [case](case/README.md) uses. Only for a gate with receivers. |
+| 1 per C5 (4 for the master and 3 receivers) | **JST-SH 1.0 mm 4-pin cable**, 28 AWG, 10 cm (e.g. *"10PCS spacing 1.0mm wire cable connector SH1.0 JST 2/3/4/5/6/7/8/9/10 pin, double connect terminal plug"*, choose **4P, 10 CM**, about US $1.2 for 10) | hub to each C5 | A plug on each end: plug one end into the hub, cut the other off and solder the four wires to the board. |
 | 1 | **Seeed XIAO ESP32-S3 with Wio-SX1262** (the kit) | base | The kit includes the S3 and its LoRa module as a matched pair. |
 | 2 | **860–930 MHz antenna with U.FL lead** | one per LoRa module | The small flexible Seeed antenna ("A-03") that ships with the modules is what the photos show. |
-| 2 | **1×7 pin headers, 2.54 mm** | stacking the gate's two boards | Two strips for the gate stack (see photos). |
+| 1 per C5 | **5.8 GHz antenna** | each receiver and the master | The flat Seeed "XIAO FPC Antenna A-01" that comes with the C5 (stuck to the case in the photos), or any U.FL 5.8 GHz antenna. Point them all the same way and keep them a few cm apart. |
+| 2 | **1×7 pin headers, 2.54 mm** | stacking the master's two boards | Two strips for the master stack (see photos). |
 | 2 | **USB-C data cables** | flashing, powering | Must be data cables, not charge-only. |
-| 1 | **USB power for the gate**: a **21700 battery power-bank case** (the red one in the photo below, with a built-in USB-C lead and a charge display) or any 5 V power bank | powering the gate away from a computer | A 21700 cell in a power-bank case gives many hours; the gate draws well under 1 W. |
-| 2 | **Enclosure** (optional) | one for the gate, one for the base | **3D-printable case: [thing:7431467 on Thingiverse](https://www.thingiverse.com/thing:7431467).** The photo below shows the printed cases with the USB-C port open at the bottom and the antenna leaving through the top. Any case works that keeps the antenna outside metal and USB-C reachable. |
+| 1 | **USB power for the gate**: a **21700 battery power-bank case** (the red one in the photo below, with a built-in USB-C lead and a charge display) or any 5 V power bank, **5 V, 2 A or more** | powering the gate unit away from a computer | A 21700 cell in a power-bank case gives many hours; a gate with four C5s draws about 2 W at most. It plugs into the master only. |
+| 1 set | **Gate case** (optional) | the gate unit | **3D-printed, in this repo:** `case/out/gate_case_base.stl` and `gate_case_lid.stl`, 105 × 40 × 33 mm, plus four M2 × 6 mm self-tapping screws. See [The gate case](#the-gate-case). |
+| 1 | **Base case** (optional) | base | **[thing:7431467 on Thingiverse](https://www.thingiverse.com/thing:7431467)** (it also fits a single-C5 gate). Any case works that keeps the antenna outside metal and USB-C reachable. |
 | – | A phone with WiFi | race page | Any modern phone. |
 
 > **Region.** The LoRa link runs on **EU 868.1 MHz** (SRD band, 1 % duty cycle: the firmware stays well under
@@ -65,7 +72,7 @@ For one gate and one base:
 
 ### Tools
 
-Soldering iron and solder (the gate needs ~14 joints), flux, tweezers, flush cutters, a multimeter with a
+Soldering iron and solder (the master needs ~14 joints, each receiver 4 wires), flux, tweezers, flush cutters, a multimeter with a
 continuity buzzer, and a magnifier if your eyes are like mine.
 
 ### Software
@@ -97,10 +104,10 @@ Everything below that says `pio` means `.venv/bin/pio`. On Windows use `.venv\Sc
 damage the radio. Press the antenna's U.FL plug straight down onto the module's U.FL socket until it clicks,
 then stick the flat antenna somewhere clear of metal and away from the board. Do this before the first power-up.
 
-### The gate
+### The gate (receiver 1, the master)
 
-The gate is the XIAO ESP32-C5 with the Wio-SX1262 soldered underneath it. The two boards use the same pin
-positions, so the pins simply connect straight through.
+The master is the XIAO ESP32-C5 with the Wio-SX1262 underneath it. The two boards use the same pin
+positions, so the pins simply connect straight through. (A gate without receivers is just this one unit.)
 
 <p>
   <img src="docs/images/gate-top.jpg" alt="Gate, top side: the XIAO ESP32-C5" width="49%">
@@ -146,6 +153,53 @@ What gets connected, so you can verify your joints (for the shifted stack):
 
 These pins are set in `gate/src/gate/board_pins.h` if you wire it differently.
 
+### The receivers and the hub
+
+Every C5 other than the master is a **receiver**. They all hang on one STEMMA QT hub: four wires to each board, and
+nothing else (their own 5.8 GHz antenna scans the pilots). Flash and set up each board **before** you wire it to the
+hub, see [Flashing](#flashing).
+
+<img src="docs/images/receivers-wiring.svg" alt="The gate (receiver 1) and up to four more receivers on a STEMMA QT hub: GND, 5 V, SDA and SCL to every board" width="100%">
+
+| Hub wire | Every board (the master and each receiver) |
+|---|---|
+| GND | GND |
+| VIN (red), carrying **5 V** | **5V** pin |
+| SDA | **D7** |
+| SCL | **D6** |
+
+- **One power source.** The power bank (or a computer) plugs into the **master's USB-C only**; the master's 5V pin
+  feeds every receiver through the red wire. **Never connect USB to an extra receiver while its hub cable is
+  attached** (unplug the cable at the hub first), and never power the gate and the receivers from separate USB
+  supplies at the same time: two supplies would fight over one 5 V line.
+- **The red wire is 5 V here**, not the 3.3 V that STEMMA QT normally carries. Don't plug a regular STEMMA QT
+  sensor into this hub.
+- **No resistors needed.** Every board turns on its own I2C pull-ups. With long cables or bus errors add one
+  4.7 kΩ from SDA to 3V3 and one from SCL to 3V3, on the master only.
+- **Cable colours vary.** Solder the same colour to the same pin on every board, and match the colours to the hub's
+  printed GND / VIN / SDA / SCL labels with a meter.
+- **Every board uses the same two pins**, SDA on D7 and SCL on D6. On the master D6 is on the left row under the
+  LoRa module (unused by it) and D7 on the right row. A receiver wired the other way round (SDA on D6) still works
+  if you set it up with `ROLE RECEIVER <n> SWAP`.
+- Keep the bus short (well under 50 cm) and the 5.8 GHz antennas a few cm apart.
+
+
+### The gate case
+
+<p>
+  <img src="docs/images/gate-case-ports.jpg" alt="The gate case, front: four USB-C ports" width="49%">
+  <img src="docs/images/gate-case-inside.jpg" alt="Inside the gate case: four C5 on their rails and the hub" width="49%">
+</p>
+
+*Left: the front, one USB-C opening per board (dots above each one give the receiver number; the master's is the high
+one). Right: inside, with the hub over receivers 2 to 4 and its four wires going to every board.*
+
+One printed box holds the master, three receivers and the hub, about 105 × 40 × 33 mm, with the four USB-C ports out of
+the front so each board can be flashed and its role set without opening it. The boards stand on their header pins,
+each clicking under a hook at its back edge; the hub sits on four pillars above receivers 2 to 4 and the lid presses
+it down. Antennas leave through round holes in the back wall (and the side wall for the LoRa one). Files, measurements
+and the parameters to adjust for your parts are in [`case/README.md`](case/README.md); the model is `case/gate_case.py`.
+
 ### The base
 
 The base is the XIAO ESP32-S3 plus its Wio-SX1262 from the Seeed kit. The kit's radio talks to the S3 over fixed
@@ -163,11 +217,17 @@ Attach the antenna before the first power-up, as above.
 
 ### The finished units
 
-<img src="docs/images/packaged-units.jpg" alt="The gate and the base in their cases, with the 21700 battery power bank" width="80%">
+<img src="docs/images/gate-case-and-base.jpg" alt="The gate unit and the base in their printed cases" width="80%">
 
-*The gate and the base in their 3D-printed cases ([Thingiverse](https://www.thingiverse.com/thing:7431467)), labelled, with the flat LoRa antenna leaving through the top of each. Below
-them, the 21700 battery power-bank case that powers the gate at the track (its USB-C lead plugs straight into the
-gate's USB-C port). The base can run from any USB power source; a second power bank works as well.*
+*The gate unit (black, four C5 boards with their 5.8 GHz antennas stuck to the case and the LoRa antenna leaving through
+the top) and the base in its own printed case ([Thingiverse](https://www.thingiverse.com/thing:7431467)). Power the gate
+unit from a power bank into the master's USB-C port. The base can run from any USB power source; a second power bank
+works as well.*
+
+<img src="docs/images/packaged-units.jpg" alt="The first-generation single-C5 gate and the base in their cases, with the 21700 battery power bank" width="60%">
+
+*The first generation, a single-C5 gate, with the 21700 battery power-bank case that powers the gate at the track (its
+USB-C lead plugs straight into the gate's USB-C port).*
 
 Mount the gate where the quads pass, with its antenna clear of metal and carbon. The base can sit anywhere within
 LoRa range (hundreds of metres in the open), with your phones within WiFi range of it.
@@ -176,67 +236,102 @@ LoRa range (hundreds of metres in the open), with your phones within WiFi range 
 
 ## Flashing
 
-You flash each board once over USB-C; after that all settings go over the air.
+You flash each board once over USB-C; after that all settings go over the air (a receiver's number is kept in its own
+flash).
 
-Plug **one board at a time** so you know which port is which. The ports show up as:
+> **Flash first, then the hub.** Set up every board on its own, on USB, **before** it is wired to the hub. Boards on
+> the hub share one 5 V line and one I2C bus: a board on USB with its hub cable plugged in puts two supplies on that
+> line, and a board that restarts in the middle of a transfer can hold the bus. So the order is always:
+> **1.** flash and configure each board alone, **2.** only then wire the hub, **3.** power the master.
 
-| OS | Looks like |
-|---|---|
-| macOS | `/dev/cu.usbmodem…` |
-| Linux | `/dev/ttyACM…` |
-| Windows | `COM…` |
+### The sequence
 
-**Gate** (XIAO ESP32-C5):
+1. **One board at a time**, so you know which port is which. The ports show up as:
 
-```sh
-cd gate
-../.venv/bin/pio run -e esp32c5 -t upload --upload-port /dev/cu.usbmodemXXXX
-```
+   | OS | Looks like |
+   |---|---|
+   | macOS | `/dev/cu.usbmodem…` |
+   | Linux | `/dev/ttyACM…` |
+   | Windows | `COM…` |
 
-**Base** (XIAO ESP32-S3):
+2. **Flash the base** (XIAO ESP32-S3):
 
-```sh
-cd base
-../.venv/bin/pio run -e base -t upload --upload-port /dev/cu.usbmodemYYYY
-```
+   ```sh
+   cd base
+   ../.venv/bin/pio run -e base -t upload --upload-port /dev/cu.usbmodemYYYY
+   ```
 
-The base build also packs the web pages from `web/` into the firmware, so rebuild and reflash the base after
-changing anything in `web/`.
+   The base build also packs the web pages from `web/` into the firmware, so rebuild and reflash the base after
+   changing anything in `web/`.
 
-The first build downloads the toolchain and takes a few minutes; later builds take seconds.
+3. **Flash every C5**, the master and each receiver, with the *same* firmware, one by one, with **no hub cable
+   plugged in** (a receiver whose cable is already soldered: unplug the cable at the hub end first):
 
-**If the upload cannot connect (put the board in download mode):**
+   ```sh
+   cd gate
+   ../.venv/bin/pio run -e esp32c5 -t upload --upload-port /dev/cu.usbmodemXXXX
+   ```
 
-- **C5 (gate):** hold **B**, tap **R**, release **B**, then run the upload again. The C5 sometimes leaves download
-  mode after a failed attempt; if it will not come back, see the flashing notes in
+4. **Give each receiver its number**, while it is still alone on USB. Run `server/lapserver.py`, open
+   `http://localhost:8421/gate`, and in **This board's role** pick **Receiver 2** (then 3, 4, 5 for the next boards) and
+   press **Set role and restart** (terminal: `ROLE RECEIVER 2`). The master stays **Receiver 1**, the default. Label each
+   board with its number. After a reflash check with `ROLE?` that the number is still there and set it again if not.
+5. **Check each board before it goes on the hub.**
+   - **Master:** `LORA?` answers `"up":1,"err":0`. If it says `"up":0`, see [Troubleshooting](#troubleshooting).
+   - **Receiver:** `ROLE?` answers something like `{"role":3,"receiver":2,"addr":"0x11","i2c":"ESP_OK",...}`.
+   - **Base:** the Base station page shows its hello and a heartbeat.
+6. **Now the hub.** Unplug every receiver from USB, wire them as in [The receivers and the hub](#the-receivers-and-the-hub),
+   fit them in the case, plug in the hub cables, and power the master only. At boot the master waits up to 8 seconds for
+   its receivers to wake up and answer (about 3 seconds with three receivers), then starts LoRa, so the base's first
+   status already lists them.
+
+### Later reflashes
+
+Same rule: **unplug that board's hub cable at the hub end**, flash it over USB, check its role, plug the cable back in.
+A single C5 gate with no receivers can be flashed any time.
+
+### If the upload cannot connect (download mode)
+
+- **C5 (master or receiver):** hold **B**, tap **R**, release **B**, then run the upload again. The C5 sometimes leaves
+  download mode after a failed attempt; if it will not come back, see the flashing notes in
   [`docs/upstream/widscan58-CLAUDE.md`](docs/upstream/widscan58-CLAUDE.md).
 - **S3 (base):** unplug it, hold its **BOOT** button, plug it in, release.
 
-**Check each board.** Easiest is the computer-side server, which finds both boards by what they answer:
-
-```sh
-.venv/bin/python server/lapserver.py       # then open http://localhost:8421/gate and /base
-```
-
-On the gate page type `LORA?` in the terminal. A good gate answers with `"up":1,"err":0`. If it says `"up":0`
-the radio is not talking, see [Troubleshooting](#troubleshooting).
+The first build downloads the toolchain and takes a few minutes; later builds take seconds. With several USB devices
+the computer-side server (`.venv/bin/python server/lapserver.py`) finds the master and the base by what they answer.
 
 ---
 
 ## First run
 
-1. Power the **gate** (power bank or USB) and the **base**.
+1. Power the **gate unit** (power bank into the master's USB-C) and the **base**.
 2. On a phone join the WiFi network **`tinytimer_breaking`** (no password). The race page should pop up by itself
    (a "sign in to network" page). If it does not, open **http://192.168.4.1**. If the phone asks, choose to stay
    connected although there is no internet. On an iPhone the pop-up is a limited window: use *Open in Safari* for a
    real race (sound and screen-lock need it).
-3. The first status packet from the gate arrives within 15 seconds; the page shows the gate's pilots and settings.
+3. The first status packet from the gate arrives within 15 seconds; the page shows the gate's pilots and settings
+   and, in the **Receivers** card, every receiver on the hub.
 4. **Race page:** tick the pilots who are flying, type their names (they are saved in the gate), pick their channels.
-5. Press **Start** and fly. Each pass is beeped and called out, and appears in the standings and lap table.
-6. If a pilot reads too eagerly or not at all, open the **Base station** page and calibrate (below).
+5. **With receivers:** choose who scans which pilot, see [Splitting the pilots over the receivers](#splitting-the-pilots-over-the-receivers).
+6. Press **Start** and fly. Each pass is beeped and called out, and appears in the standings and lap table.
+7. If a pilot reads too eagerly or not at all, open the **Base station** page and calibrate (below).
 
 A freshly flashed gate and base talk to each other straight away on the **open network**. That is fine with one
 set at the field. To keep two sets apart, or before you hand a set to someone else, **pair** them (next section).
+
+### Splitting the pilots over the receivers
+
+- **The Receivers card** on the **Base station** page (and on the gate's own page) lists every connected receiver:
+  whether it answers, which pilots it scans and their live level (start **Live levels** on the base page to see it
+  move), with a **Test pass** button per pilot. A test pass starts on that receiver and travels through the gate and
+  LoRa to the page, which shows how long it took; that checks each receiver on its own.
+- **Choose who scans which pilot** in the **Receiver** column of the pilots table. It offers only receivers that are
+  connected. The gate sends each receiver its channels and thresholds; a receiver with no pilots just idles. For
+  example with three receivers: pilots 1–2 on Receiver 1 (the master), 3–4 on Receiver 2, 5–6 on Receiver 3, 7–8 on
+  Receiver 4.
+
+Thresholds, calibration, live levels and pass detection work the same for every pilot whichever receiver scans it. A
+pass a receiver detects reaches the base within about 50 ms of one the master detects itself.
 
 ---
 
@@ -291,76 +386,6 @@ Boards must run the same LoRa protocol version (the base reports it as `ver` in 
 reflash **both** boards.
 
 ---
-
-## More receivers (optional)
-
-One C5 scans every pilot's channel in turn, visiting each about 50 times a second. You can add **1 to 4 more
-XIAO ESP32-C5s**: each scans only the pilots you give it, so each pilot is sampled more often.
-
-The pages call every C5 that scans pilots a **receiver**. **Receiver 1 is the gate itself**: it keeps the LoRa
-link, all settings and the pass logic, scans its own pilots and polls the others over a shared **I2C bus** (a
-STEMMA QT / Qwiic hub). The extra C5s are **receivers 2 to 5**. The base, the race page and pairing work as before;
-to them it is still one gate with 8 pilots.
-
-> **New.** Tested on the bench with the gate and one extra receiver (bus, live levels, settings over LoRa).
-
-### Extra parts
-
-| Qty | Part | Notes |
-|---:|---|---|
-| 1–4 | **Seeed Studio XIAO ESP32-C5** with its 5.8 GHz antenna | one per extra receiver, nothing soldered to it except the cable |
-| 1 | **STEMMA QT / Qwiic 5-port hub** (e.g. Adafruit 5625; the AliExpress *"5-Port Passive Hub Board with JST SH 1 Connector, Qwiic / Stemma QT"* at about US $4 is the same design) | all five ports are wired in parallel; 25.6 × 17.8 mm with a mounting hole in each corner, which the [case](case/README.md) uses |
-| 1 per board (4 for the gate and 3 receivers) | **JST-SH 1.0 mm 4-pin cable**, 28 AWG, 10 cm (e.g. *"10PCS spacing 1.0mm wire cable connector SH1.0 JST 2/3/4/5/6/7/8/9/10 pin, double connect terminal plug"*, choose **4P, 10 CM**, about US $1.2 for 10) | a plug on each end: plug one end into the hub, cut the other off and solder the four wires to the board |
-| 1 | **Power bank, 5 V, 2 A or more** | powers the gate, which feeds the other receivers |
-
-### Wiring
-
-<img src="docs/images/receivers-wiring.svg" alt="The gate (receiver 1) and up to four more receivers on a STEMMA QT hub: GND, 5 V, SDA and SCL to every board" width="100%">
-
-| Hub wire | Every board (the gate and each extra receiver) |
-|---|---|
-| GND | GND |
-| VIN (red), carrying **5 V** | **5V** pin |
-| SDA | **D7** |
-| SCL | **D6** |
-
-- **One power source.** The power bank (or a computer) plugs into the **gate's USB-C only**; the gate's 5V pin
-  feeds every receiver through the red wire. **Never connect USB to an extra receiver while its hub cable is
-  attached** (unplug the cable at the hub first), and never power the gate and the receivers from separate USB
-  supplies at the same time: two supplies would fight over one 5 V line.
-- **The red wire is 5 V here**, not the 3.3 V that STEMMA QT normally carries. Don't plug a regular STEMMA QT
-  sensor into this hub.
-- **No resistors needed.** Every board turns on its own I2C pull-ups. With long cables or bus errors add one
-  4.7 kΩ from SDA to 3V3 and one from SCL to 3V3, on the gate only.
-- **Cable colours vary.** Solder the same colour to the same pin on every board, and match the colours to the hub's
-  printed GND / VIN / SDA / SCL labels with a meter.
-- **Every board uses the same two pins**, SDA on D7 and SCL on D6. On the gate D6 is on the left row under the
-  LoRa module (unused by it) and D7 on the right row. A receiver wired the other way round (SDA on D6) still works
-  if you set it up with `ROLE RECEIVER <n> SWAP`.
-- Keep the bus short (well under 50 cm) and the 5.8 GHz antennas a few cm apart.
-
-### Setting up
-
-1. **Flash every extra C5 with the gate firmware before it goes on the hub**, exactly like the gate (see
-   [Flashing](#flashing)), with its hub cable unplugged. The same goes for any later reflash: unplug its cable at
-   the hub first, both so that two supplies never drive the 5 V line and so that a board restarting mid-transfer
-   can't hold the bus.
-2. **Give each one its receiver number** while it is still on USB: run `server/lapserver.py`, open
-   `http://localhost:8421/gate`, and in **This board's role** pick **Receiver 2** (then 3, 4, 5 for the next
-   boards) and press **Set role and restart** (terminal: `ROLE RECEIVER 2`). The number is kept in its flash. The
-   gate itself stays **Receiver 1**, the default.
-3. Unplug the receivers from USB and wire everything to the hub as above. Then **power the whole set off and on
-   once** (unplug the gate's USB for a few seconds), so every board starts together with the bus idle.
-4. **The Receivers card** on the **Base station** page (and on the gate's own page) lists every connected receiver:
-   whether it answers, which pilots it scans and their live level (start **Live levels** on the base page to see it
-   move), with a **Test pass** button per pilot. A test pass starts on that receiver and travels through the gate
-   and LoRa to the page, which shows how long it took; that checks each receiver on its own.
-5. **Choose who scans which pilot** in the **Receiver** column of the pilots table. It offers only receivers that
-   are connected. The gate sends each receiver its channels and thresholds; a receiver with no pilots just idles.
-   For example with two extra receivers: pilots 1–2 on Receiver 1 (the gate), 3–5 on Receiver 2, 6–8 on Receiver 3.
-
-Thresholds, calibration, live levels and pass detection work the same for every pilot whichever receiver scans it.
-A pass a receiver detects reaches the base within about 50 ms of one the gate detects itself.
 
 ---
 
@@ -422,7 +447,7 @@ quads off *Measure noise*, with a quad in the gate *Measure peak*, then *Fill su
 
 ## Where settings live
 
-In the **gate's flash**: pilot names (12 bytes each), channels, thresholds, target laps, countdown, the hole-shot
+In the **master's flash**: pilot names (12 bytes each), channels, thresholds, target laps, countdown, the hole-shot
 option and the minimum lap time, saved a couple of seconds after any change. The base and the computer server keep
 only a cache and **adopt what the gate reports**. An edit is sent to the gate (USB if attached, else over LoRa,
 retried until confirmed) and shielded for 20 s from a stale report. A gate powered on its own therefore comes back
@@ -438,7 +463,7 @@ set by pairing; see [Pairing](#pairing-a-gate-and-a-base).
 
 | Symptom | Likely cause and fix |
 |---|---|
-| Gate `LORA?` shows `"up":0,"err":-2` | The LoRa chip is not answering: check the solder joints of NSS, BUSY, SCK, MISO, MOSI and the 3V3/GND pins, and that the module is not shifted by one pin. |
+| Master `LORA?` shows `"up":0,"err":-2` | The LoRa chip is not found. The firmware tries both pin layouts (the module sitting *straight* under the C5, or shifted one place), retrying every second and then every 10 s, and the boot log says `LORA up after N tries, pin layout …` when it works. On USB type `LORA DIAG`: a good module answers `ReadRegister … 53 58 31 32 36` (the letters `SX126`) and its last line shows BUSY high for some of its 200 samples. If BUSY never goes high, check which silkscreen pin sits under which C5 pin (straight: DIO1 D1, RST D2, BUSY D3, NSS D4, RF_SW D5; shifted: see the table above), then the solder joints of NSS, BUSY, SCK, MISO, MOSI and the 3V3/GND pins. |
 | LoRa was fine and now nothing is received, or `err -705` | The module's reset line is not reachable from the C5, so the radio chip only resets when it loses power. **Unplug the gate's USB cable and plug it back in.** |
 | The page never loads on the phone | Join `tinytimer_breaking`, say *stay connected* if asked, and open `http://192.168.4.1` (not https). On Android keep the page open once so the phone treats the network as usable. |
 | The phone shows "no internet" | Expected. The hotspot has no internet; it only serves the race. |
@@ -447,7 +472,8 @@ set by pairing; see [Pairing](#pairing-a-gate-and-a-base).
 | A pilot is counted when another one flies | Cross-talk between seats. The passes table on `/base` has an **Other seat** column that shows which other pilot was strongest at that crossing. Raise that pilot's enter threshold above the leakage, or move a pilot to another channel. |
 | The base never hears the gate after flashing | Both must run this firmware (the same LoRa protocol version), be on the same **region**, and be on the same network: a gate paired to another base ignores this one. On `/base` the Pairing card counts packets heard from another network; if that grows, the gate is paired elsewhere. Pair again (see [Pairing](#pairing-a-gate-and-a-base)). |
 | Pairing says "No gate answered" | The gate is off, on the other region, or already paired. Unpair it from its old base, or press **Accept pairing** on its own page over USB, then pair again. |
-| **Every** receiver shows **not answering**, and `NODES SCAN` says `"sda":0` | Something holds the data line low: usually a receiver that restarted (flashed, reset or plugged in) in the middle of a transfer and is still waiting for it to finish. Unplug the gate's USB for a few seconds and plug it back in; that restarts every board on the hub together. If SDA is still `0`, unplug the receivers at the hub one at a time until it comes back: the last one out is miswired (SDA on GND or on the wrong pin) or not getting 5 V. |
+| **Every** receiver shows **not answering**, and `NODES SCAN` says `"sda":0` | Something holds the data line low. The firmware frees a stuck bus by itself within a few seconds (the master clocks the line free, and each receiver restarts its I2C side after 3 s of silence): `GATE?` shows how often in `"bus":{"recoveries":n}`, and every board's `ROLE?` / `GATE?` says why it last restarted in `"reset"`. If SDA stays `0`, unplug the receivers at the hub one at a time until it comes back: the last one out is miswired (SDA on GND or on the wrong pin), not getting 5 V, or sits in a bad hub port (try another port). As a last resort unplug the master's USB for a few seconds so every board restarts together. |
+| The gate takes several seconds to show its LoRa link after power-up | Normal with receivers: at boot the master waits up to 8 s for them to answer (`GATE?` shows the wait in `"bus":{"boot_wait_ms":…}`), then starts LoRa. |
 | A receiver shows **not answering** | On the gate's page (gate on USB) type `NODES SCAN` in the terminal: it lists every address that answers (receiver *n* answers at `0x1m` with *m* = *n* − 1, e.g. receiver 2 at `0x11`) and whether SDA and SCL idle high. `NODES LINES` checks each wire by timing how fast it rises after the master lets go: a few µs means a powered board's pull-up is on it, `-1` means nothing is (the unused D5 is measured too, as a control that should read `-1`). Both wires fast but nothing answering: check each receiver has SDA on **D7** and SCL on **D6** (or was set up with `ROLE RECEIVER <n> SWAP`), and its role with `ROLE?` on USB, which also says whether its I2C side started and how many polls it has seen. `NODES SWAP` swaps the gate's SDA and SCL in case the cable is wired the other way round. |
 | Laps are missing | A pass lost over LoRa is retransmitted until acknowledged; check the link on `/base` (RSSI, SNR, "repeats", "dropped"). |
 | The upload fails or the board will not appear | See [Flashing](#flashing): use a data cable, try another port, and use the BOOT/reset sequence. |
@@ -466,6 +492,7 @@ set by pairing; see [Pairing](#pairing-a-gate-and-a-base).
 | `base/` | Arduino/PlatformIO firmware for the XIAO S3: LoRa (`src/main.cpp`), race engine and REST (`src/app.cpp`), hotspot, captive portal and pages (`src/web.cpp`); `embed_web.py` packs `web/` into the firmware at build |
 | `server/lapserver.py` | the same engine and API on a computer, for the gate's USB debug path |
 | `web/` | the pages (shared by the base and the computer server) |
+| `case/` | the printed gate case: `gate_case.py` makes the STLs in `case/out/`, `case/README.md` has the measurements |
 | `docs/images/` | photos and diagrams used in this README |
 | `docs/upstream/` | Widscan58's own notes (RF details, gain, flashing quirks) |
 | `gate/src/node/` | receivers: the protocol logic (`node_proto.c`) and the I2C master/slave glue (`node_link.c`) |
