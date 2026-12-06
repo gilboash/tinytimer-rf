@@ -505,6 +505,8 @@ static bool handle_gate(char *line) {
         link_text("OK\n");
     } else if (!strcmp(line, "LORA DIAG")) {
         lora_link_diag();
+    } else if (!strcmp(line, "LORA RSSI")) {
+        lora_link_rssi();
     } else if (!strcmp(line, "LORA PING")) {
         lora_link_request_status();
         link_text("OK\n");

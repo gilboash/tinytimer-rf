@@ -522,6 +522,18 @@ static void handleLine(String &l) {
         printHello();
         return;
     }
+    if (l == "RSSI") {  /* the channel's instantaneous signal level over 2 s, while receiving */
+        int lo = 0, hi = -200, sum = 0;
+        for (int k = 0; k < 40; k++) {
+            int v = (int)radio.getRSSI(false);
+            if (v < lo) lo = v;
+            if (v > hi) hi = v;
+            sum += v;
+            delay(50);
+        }
+        Serial.printf("{\"ev\":\"rssi\",\"min\":%d,\"avg\":%d,\"max\":%d}\n", lo, sum / 40, hi);
+        return;
+    }
     {
         unsigned secs, net;
         char rw[8];

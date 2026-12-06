@@ -33,6 +33,8 @@ void lora_link_stats(lora_stats_t *s);
 void lora_link_diag(void);
 /* Send a STATUS now (rate limited). */
 void lora_link_request_status(void);
+/* Print the channel's instantaneous signal level (min/avg/max dBm over 2 s): LORA RSSI. */
+void lora_link_rssi(void);
 /* Pairing (lap_link.h): the network and region in use, and a pairing window. */
 void lora_link_net(lora_net_t *n);
 /* Move to a network / region now (saved). net 0 = unpair. */

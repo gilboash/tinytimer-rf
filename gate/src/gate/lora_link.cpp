@@ -1,8 +1,10 @@
 /* GPL-3.0-or-later. */
 #include <string.h>
 #include <RadioLib.h>
+#include <initializer_list>
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
+#include "esp_rom_sys.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -115,6 +117,18 @@ typedef struct {
 
 static IdfHal *hal;
 static SX1262 *radio;
+static Module *radio_mod;
+
+/* The Wio-SX1262's header can sit on the C5 two ways. "straight": the module's pin labels line up with the C5's
+ * (DIO1 on D1, RST D2, BUSY D3, NSS D4, RF_SW D5). "shifted": the build in the README (board_pins.h). The radio
+ * start-up tries the straight one first (it touches nothing the shifted wiring drives) and keeps whichever answers. */
+struct lora_pins_t { uint32_t cs, dio1, rst, busy, rxen; };
+static const lora_pins_t PIN_LAYOUTS[2] = {
+    {23 /* D4 */, 0 /* D1 */, 25 /* D2 */, 7 /* D3 */, 24 /* D5 */},
+    {LORA_CS, LORA_DIO1, LORA_RST, LORA_BUSY, LORA_RXEN},
+};
+static lora_pins_t lp = PIN_LAYOUTS[1];
+static int lp_layout = 1;
 static QueueHandle_t inq;
 static pend_t *pend;
 static lora_stats_t st;
@@ -123,6 +137,7 @@ static uint16_t last_cfg_seq = 0xFFFF;
 static bool have_cfg_seq;
 static uint32_t last_status_ms;
 static volatile bool status_now;
+static volatile bool rssi_req;  /* LORA RSSI: sample the channel's signal level from the LoRa task */
 static volatile bool cfg_ack_pending;
 static uint16_t cfg_ack_seq;
 static bool cal_active;
@@ -151,7 +166,7 @@ static uint32_t now_ms() { return (uint32_t)(esp_timer_get_time() / 1000); }
 static bool packet_ready() {
     /* DIO1 alone is not enough: the SX126x shares one buffer between TX and RX,
      * so a leftover TxDone makes readData() return the packet just sent. */
-    if (gpio_get_level((gpio_num_t)LORA_DIO1) != 1) return false;
+    if (gpio_get_level((gpio_num_t)lp.dio1) != 1) return false;
     return (radio->getIrqFlags() & (1UL << RADIOLIB_IRQ_RX_DONE)) != 0;
 }
 
@@ -183,8 +198,8 @@ static void transmit_on(uint8_t net, const void *buf, size_t len) {
     if (r != RADIOLIB_ERR_NONE) st.err = r;
     int16_t r2 = start_rx();
     if (r != RADIOLIB_ERR_NONE || r2 != RADIOLIB_ERR_NONE)
-        link_printf("LORADBG tx=%d startRx=%d busy=%d dio1=%d\n", r, r2, gpio_get_level((gpio_num_t)LORA_BUSY),
-                    gpio_get_level((gpio_num_t)LORA_DIO1));
+        link_printf("LORADBG tx=%d startRx=%d busy=%d dio1=%d\n", r, r2, gpio_get_level((gpio_num_t)lp.busy),
+                    gpio_get_level((gpio_num_t)lp.dio1));
 }
 
 static void transmit(const void *buf, size_t len) { transmit_on(net_id, buf, len); }
@@ -493,8 +508,58 @@ static void send_cal_result() {
     transmit(&r, sizeof(r));
 }
 
+/* Wake the module, set it up for the link. The reset pin is not wired, so a chip left asleep by a warm
+ * restart, or one that has not settled yet, can garble the first SPI exchanges: the caller retries. */
+static int16_t radio_begin(int layout) {
+    if (layout != lp_layout || !radio) {
+        /* leave the other layout's pins as inputs: one of them may be the module's BUSY output */
+        for (uint32_t pin : {lp.cs, lp.dio1, lp.rst, lp.busy, lp.rxen})
+            if (pin != RADIOLIB_NC) gpio_reset_pin((gpio_num_t)pin);
+        lp = PIN_LAYOUTS[layout];
+        lp_layout = layout;
+        delete radio;
+        delete radio_mod;
+        radio_mod = new Module(hal, lp.cs, lp.dio1, lp.rst, lp.busy);
+        radio = new SX1262(radio_mod);
+    }
+    gpio_set_direction((gpio_num_t)lp.cs, GPIO_MODE_OUTPUT);
+    gpio_set_level((gpio_num_t)lp.cs, 0);  /* an NSS pulse wakes it; BUSY drops once it is in standby */
+    esp_rom_delay_us(500);
+    gpio_set_level((gpio_num_t)lp.cs, 1);
+    for (int i = 0; i < 20 && gpio_get_level((gpio_num_t)lp.busy); i++) esp_rom_delay_us(500);
+    int16_t r = radio->begin(ll_region_mhz(region), ll_region_bw_khz(region), LORA_SF, LORA_CR, LORA_SYNC_WORD, LORA_TX_DBM, LORA_PREAMBLE,
+                             LORA_TCXO_V, false);
+    if (r == RADIOLIB_ERR_NONE) r = radio->setDio2AsRfSwitch(true);
+    if (r == RADIOLIB_ERR_NONE) {
+        radio->setRfSwitchPins(lp.rxen, RADIOLIB_NC);
+        r = radio->setCRC(2);
+    }
+    return r;
+}
+
 static void lora_task(void *) {
     node_link_boot_wait();  /* receivers first, so the base's first status lists them */
+    /* Bring the radio up: every second for the first 15 tries, then every 10 s. The receivers are
+     * polled meanwhile, so the gate still times over USB without LoRa. */
+    unsigned tries = 0;
+    uint32_t next_try = 0;
+    while (!st.up) {
+        uint32_t now = now_ms();
+        if ((int32_t)(now - next_try) >= 0) {
+            int16_t r = radio_begin(tries % 2 == 0 ? 0 : 1);
+            tries++;
+            if (r == RADIOLIB_ERR_NONE) {
+                st.err = 0;
+                st.up = 1;
+                link_printf("LORA up after %u tries, pin layout %s\n", tries, lp_layout == 0 ? "straight" : "shifted");
+            } else {
+                st.err = r;
+                next_try = now + (tries < 15 ? 1000 : 10000);
+            }
+        }
+        node_link_master_tick();
+        vTaskDelay(pdMS_TO_TICKS(2));
+    }
     start_rx();
     for (;;) {
         gate_pass_t p;
@@ -555,6 +620,18 @@ static void lora_task(void *) {
             last_live_ms = now;
             send_live();
         }
+        if (rssi_req) {  /* 40 instantaneous readings over 2 s, while receiving */
+            rssi_req = false;
+            int lo = 0, hi = -200, sum = 0;
+            for (int k = 0; k < 40; k++) {
+                int v = (int)radio->getRSSI(false);
+                if (v < lo) lo = v;
+                if (v > hi) hi = v;
+                sum += v;
+                vTaskDelay(pdMS_TO_TICKS(50));
+            }
+            link_printf("RSSI {\"min\":%d,\"avg\":%d,\"max\":%d,\"freq\":%.1f}\n", lo, sum / 40, hi, st.freq_mhz);
+        }
         node_link_master_tick();  /* the receivers on the I2C bus (node_link.h) */
         vTaskDelay(pdMS_TO_TICKS(2));
     }
@@ -568,21 +645,7 @@ extern "C" esp_err_t lora_link_init(void) {
     pend = (pend_t *)calloc(PENDING_MAX, sizeof(pend_t));
     inq = xQueueCreate(16, sizeof(gate_pass_t));
     hal = new IdfHal();
-    Module *mod = new Module(hal, LORA_CS, LORA_DIO1, LORA_RST, LORA_BUSY);
-    radio = new SX1262(mod);
     if (!pend || !inq) return ESP_ERR_NO_MEM;
-    int16_t r = radio->begin(ll_region_mhz(region), ll_region_bw_khz(region), LORA_SF, LORA_CR, LORA_SYNC_WORD, LORA_TX_DBM, LORA_PREAMBLE,
-                             LORA_TCXO_V, false);
-    if (r == RADIOLIB_ERR_NONE) r = radio->setDio2AsRfSwitch(true);
-    if (r == RADIOLIB_ERR_NONE) {
-        radio->setRfSwitchPins(LORA_RXEN, RADIOLIB_NC);
-        r = radio->setCRC(2);
-    }
-    if (r != RADIOLIB_ERR_NONE) {
-        st.err = r;
-        return ESP_OK; /* LORA? reports it; the gate still times and prints over USB */
-    }
-    st.up = 1;
     xTaskCreate(lora_task, "lora", 4096, NULL, 4, NULL);
     return ESP_OK;
 }
@@ -591,28 +654,28 @@ extern "C" esp_err_t lora_link_init(void) {
  * it for its status and its version string over the same SPI path. */
 extern "C" void lora_link_diag(void) {
     if (!hal) { link_text("DIAG no hal\n"); return; }
-    gpio_num_t cs = (gpio_num_t)LORA_CS, rst = (gpio_num_t)LORA_RST;
+    gpio_num_t cs = (gpio_num_t)lp.cs, rst = (gpio_num_t)lp.rst;
     link_printf("DIAG pins sck=%d miso=%d mosi=%d cs=%d dio1=%d rst=%d busy=%d rxen=%d\n", LORA_SCK, LORA_MISO,
-                LORA_MOSI, LORA_CS, LORA_DIO1, LORA_RST, LORA_BUSY, LORA_RXEN);
-    link_printf("DIAG idle levels before reset: busy=%d dio1=%d miso=%d\n", gpio_get_level((gpio_num_t)LORA_BUSY),
-                gpio_get_level((gpio_num_t)LORA_DIO1), gpio_get_level((gpio_num_t)LORA_MISO));
+                LORA_MOSI, lp.cs, lp.dio1, lp.rst, lp.busy, lp.rxen);
+    link_printf("DIAG idle levels before reset: busy=%d dio1=%d miso=%d\n", gpio_get_level((gpio_num_t)lp.busy),
+                gpio_get_level((gpio_num_t)lp.dio1), gpio_get_level((gpio_num_t)LORA_MISO));
     /* Is BUSY driven by the chip, or just floating? Pull it each way and see. */
-    gpio_set_pull_mode((gpio_num_t)LORA_BUSY, GPIO_PULLDOWN_ONLY);
+    gpio_set_pull_mode((gpio_num_t)lp.busy, GPIO_PULLDOWN_ONLY);
     hal->delay(2);
-    int dn = gpio_get_level((gpio_num_t)LORA_BUSY);
-    gpio_set_pull_mode((gpio_num_t)LORA_BUSY, GPIO_PULLUP_ONLY);
+    int dn = gpio_get_level((gpio_num_t)lp.busy);
+    gpio_set_pull_mode((gpio_num_t)lp.busy, GPIO_PULLUP_ONLY);
     hal->delay(2);
-    int up = gpio_get_level((gpio_num_t)LORA_BUSY);
-    gpio_set_pull_mode((gpio_num_t)LORA_BUSY, GPIO_FLOATING);
+    int up = gpio_get_level((gpio_num_t)lp.busy);
+    gpio_set_pull_mode((gpio_num_t)lp.busy, GPIO_FLOATING);
     link_printf("DIAG BUSY with pulldown=%d, with pullup=%d (different = floating, nothing drives it)\n", dn, up);
-    hal->pinMode(LORA_RST, 0x03);
-    hal->digitalWrite(LORA_RST, 0);
+    hal->pinMode(lp.rst, 0x03);
+    hal->digitalWrite(lp.rst, 0);
     hal->delay(5);
-    link_printf("DIAG busy while RST held low: %d\n", gpio_get_level((gpio_num_t)LORA_BUSY));
-    hal->digitalWrite(LORA_RST, 1);
+    link_printf("DIAG busy while RST held low: %d\n", gpio_get_level((gpio_num_t)lp.busy));
+    hal->digitalWrite(lp.rst, 1);
     int busy_ms = -1;
     for (int i = 0; i < 200; i++) {
-        if (!gpio_get_level((gpio_num_t)LORA_BUSY)) { busy_ms = i; break; }
+        if (!gpio_get_level((gpio_num_t)lp.busy)) { busy_ms = i; break; }
         hal->delay(1);
     }
     link_printf("DIAG busy low %d ms after reset release (-1 = never)\n", busy_ms);
@@ -622,13 +685,24 @@ extern "C" void lora_link_diag(void) {
     gpio_set_level(cs, 1);
     link_printf("DIAG GetStatus -> %02X %02X (a live chip answers xx 2x/3x/4x/5x, never FF FF or 00 00)\n", rx1[0], rx1[1]);
     hal->delay(2);
-    for (int i = 0; i < 100 && gpio_get_level((gpio_num_t)LORA_BUSY); i++) hal->delay(1);
+    for (int i = 0; i < 100 && gpio_get_level((gpio_num_t)lp.busy); i++) hal->delay(1);
     uint8_t tx2[9] = {0x1D, 0x03, 0x20, 0, 0, 0, 0, 0, 0}, rx2[9] = {};
     gpio_set_level(cs, 0);
     hal->spiTransfer(tx2, 9, rx2);
     gpio_set_level(cs, 1);
     link_printf("DIAG ReadRegister 0x0320 -> %02X %02X %02X %02X %02X %02X %02X (expect 53 58 31 32 36 .. = \"SX126\")\n", rx2[2], rx2[3], rx2[4],
                 rx2[5], rx2[6], rx2[7], rx2[8]);
+    /* Calibrate keeps a live chip busy for a few ms: if BUSY never rises, its wire is open. */
+    uint8_t tx3[2] = {0x89, 0x7F}, rx3[2];
+    gpio_set_level(cs, 0);
+    hal->spiTransfer(tx3, 2, rx3);
+    gpio_set_level(cs, 1);
+    int high = 0;
+    for (int i = 0; i < 200; i++) {
+        high += gpio_get_level((gpio_num_t)lp.busy);
+        esp_rom_delay_us(50);
+    }
+    link_printf("DIAG Calibrate: status %02X, BUSY high %d of 200 samples over 10 ms (0 = BUSY wire open)\n", rx3[1], high);
 }
 
 extern "C" void lora_link_queue_pass(const gate_pass_t *p) {
@@ -638,6 +712,8 @@ extern "C" void lora_link_queue_pass(const gate_pass_t *p) {
 extern "C" void lora_link_stats(lora_stats_t *s) { *s = st; }
 
 extern "C" void lora_link_request_status(void) { status_now = true; }
+
+extern "C" void lora_link_rssi(void) { rssi_req = true; }
 
 extern "C" void lora_link_net(lora_net_t *n) {
     n->net = net_id;
