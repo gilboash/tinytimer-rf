@@ -334,12 +334,16 @@ to them it is still one gate with 8 pilots.
 
 ### Setting up
 
-1. **Flash every extra C5 with the gate firmware**, exactly like the gate (see [Flashing](#flashing)).
+1. **Flash every extra C5 with the gate firmware before it goes on the hub**, exactly like the gate (see
+   [Flashing](#flashing)), with its hub cable unplugged. The same goes for any later reflash: unplug its cable at
+   the hub first, both so that two supplies never drive the 5 V line and so that a board restarting mid-transfer
+   can't hold the bus.
 2. **Give each one its receiver number** while it is still on USB: run `server/lapserver.py`, open
    `http://localhost:8421/gate`, and in **This board's role** pick **Receiver 2** (then 3, 4, 5 for the next
    boards) and press **Set role and restart** (terminal: `ROLE RECEIVER 2`). The number is kept in its flash. The
    gate itself stays **Receiver 1**, the default.
-3. Unplug the receivers from USB and wire everything to the hub as above.
+3. Unplug the receivers from USB and wire everything to the hub as above. Then **power the whole set off and on
+   once** (unplug the gate's USB for a few seconds), so every board starts together with the bus idle.
 4. **The Receivers card** on the **Base station** page (and on the gate's own page) lists every connected receiver:
    whether it answers, which pilots it scans and their live level (start **Live levels** on the base page to see it
    move), with a **Test pass** button per pilot. A test pass starts on that receiver and travels through the gate
@@ -436,6 +440,7 @@ set by pairing; see [Pairing](#pairing-a-gate-and-a-base).
 | A pilot is counted when another one flies | Cross-talk between seats. The passes table on `/base` has an **Other seat** column that shows which other pilot was strongest at that crossing. Raise that pilot's enter threshold above the leakage, or move a pilot to another channel. |
 | The base never hears the gate after flashing | Both must run this firmware (the same LoRa protocol version), be on the same **region**, and be on the same network: a gate paired to another base ignores this one. On `/base` the Pairing card counts packets heard from another network; if that grows, the gate is paired elsewhere. Pair again (see [Pairing](#pairing-a-gate-and-a-base)). |
 | Pairing says "No gate answered" | The gate is off, on the other region, or already paired. Unpair it from its old base, or press **Accept pairing** on its own page over USB, then pair again. |
+| **Every** receiver shows **not answering**, and `NODES SCAN` says `"sda":0` | Something holds the data line low: usually a receiver that restarted (flashed, reset or plugged in) in the middle of a transfer and is still waiting for it to finish. Unplug the gate's USB for a few seconds and plug it back in; that restarts every board on the hub together. If SDA is still `0`, unplug the receivers at the hub one at a time until it comes back: the last one out is miswired (SDA on GND or on the wrong pin) or not getting 5 V. |
 | A receiver shows **not answering** | On the gate's page (gate on USB) type `NODES SCAN` in the terminal: it lists every address that answers (receiver *n* answers at `0x1m` with *m* = *n* − 1, e.g. receiver 2 at `0x11`) and whether SDA and SCL idle high. `NODES LINES` checks each wire by timing how fast it rises after the master lets go: a few µs means a powered board's pull-up is on it, `-1` means nothing is (the unused D5 is measured too, as a control that should read `-1`). Both wires fast but nothing answering: check each receiver has SDA on **D7** and SCL on **D6** (or was set up with `ROLE RECEIVER <n> SWAP`), and its role with `ROLE?` on USB, which also says whether its I2C side started and how many polls it has seen. `NODES SWAP` swaps the gate's SDA and SCL in case the cable is wired the other way round. |
 | Laps are missing | A pass lost over LoRa is retransmitted until acknowledged; check the link on `/base` (RSSI, SNR, "repeats", "dropped"). |
 | The upload fails or the board will not appear | See [Flashing](#flashing): use a data cable, try another port, and use the BOOT/reset sequence. |
