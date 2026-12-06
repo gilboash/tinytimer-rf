@@ -50,7 +50,7 @@ For one gate and one base:
 | Qty | Part | Used for | Notes |
 |---:|---|---|---|
 | 1 | **Seeed Studio XIAO ESP32-C5** | gate | The 5 GHz capable one. It has **B** (boot) and **R** (reset) buttons and a USB-C port. |
-| 1 | **Seeed Wio-SX1262 for XIAO** (LoRa module) | gate | The loose module with pin rows (see the photos). 868 MHz / 915 MHz versions exist; the firmware runs 868.1 MHz (EU) or 915 MHz (US), chosen on the pages. |
+| 1 | **Seeed Wio-SX1262 for XIAO** (LoRa module, V1.0), the model to use for the gate. Listed as *"Seeed Wio-SX1262 for XIAO Series (XIAO NRF52840 / XIAO ESP32S3) 868MHz LoRa Module 915MHz, Semtech SX1262 chip 862-930MHz"* | gate | The loose module with a pin row on each side underneath and a socket row on top for the C5 to plug into (see the photos and [the straight stack](#the-gate)). It came with an S3 kit originally, but it is the same board and works with the C5. 868 MHz / 915 MHz versions exist; the firmware runs 868.1 MHz (EU) or 915 MHz (US), chosen on the pages. About US $9 from AliExpress (price seen 2026-12-06; the listing was sold out that day, so look for the same name from Seeed or another shop). |
 | 1 | **Seeed XIAO ESP32-S3 with Wio-SX1262** (the kit) | base | The kit includes the S3 and its LoRa module as a matched pair. |
 | 2 | **860–930 MHz antenna with U.FL lead** | one per LoRa module | The small flexible Seeed antenna ("A-03") that ships with the modules is what the photos show. |
 | 2 | **1×7 pin headers, 2.54 mm** | stacking the gate's two boards | Two strips for the gate stack (see photos). |
@@ -123,7 +123,14 @@ DIO1 on one row; SCK, MISO, MOSI, 3V3, GND, VIN on the other) and carries the U.
    and that `3V3`, `GND` and `5V/VIN` are not shorted to each other.
 5. **Attach the antenna** (see above).
 
-What gets connected, so you can verify your joints:
+> **A second way to stack it.** The module above can also sit *straight* under the C5, with its own silkscreen
+> `DIO1, RST, BUSY, NSS, RF_SW` under the C5's `D1, D2, D3, D4, D5` (its `D0` pin under the C5's `D0`), instead of
+> shifted one place as in the steps above. The gate firmware tries both pin layouts at start-up and uses whichever
+> answers; `LORA?` shows `up:1`, and the boot log says `LORA up after N tries, pin layout straight` or `shifted`.
+>
+> <img src="docs/images/gate-stack-straight.jpg" alt="The C5 plugged straight onto the Wio-SX1262, with the hub cable soldered on" width="49%"> <img src="docs/images/wio-sx1262-pins-underside.jpg" alt="Wio-SX1262 for XIAO V1.0, pin side: D0, DIO1, RST, BUSY, NSS, RF_SW, D6 / VIN, GND, 3V3, MOSI, MISO, SCK, D7" width="49%">
+
+What gets connected, so you can verify your joints (for the shifted stack):
 
 <img src="docs/images/gate-wiring.svg" alt="Gate wiring: C5 pins to the Wio-SX1262 pins" width="100%">
 
@@ -302,8 +309,8 @@ to them it is still one gate with 8 pilots.
 | Qty | Part | Notes |
 |---:|---|---|
 | 1–4 | **Seeed Studio XIAO ESP32-C5** with its 5.8 GHz antenna | one per extra receiver, nothing soldered to it except the cable |
-| 1 | **STEMMA QT / Qwiic 5-port hub** (e.g. Adafruit 5625) | all ports are wired in parallel |
-| 1 per board | **JST-SH 1.0 mm 4-pin cable** | cut one end off and solder it to the board |
+| 1 | **STEMMA QT / Qwiic 5-port hub** (e.g. Adafruit 5625; the AliExpress *"5-Port Passive Hub Board with JST SH 1 Connector, Qwiic / Stemma QT"* at about US $4 is the same design) | all five ports are wired in parallel; 25.6 × 17.8 mm with a mounting hole in each corner, which the [case](case/README.md) uses |
+| 1 per board (4 for the gate and 3 receivers) | **JST-SH 1.0 mm 4-pin cable**, 28 AWG, 10 cm (e.g. *"10PCS spacing 1.0mm wire cable connector SH1.0 JST 2/3/4/5/6/7/8/9/10 pin, double connect terminal plug"*, choose **4P, 10 CM**, about US $1.2 for 10) | a plug on each end: plug one end into the hub, cut the other off and solder the four wires to the board |
 | 1 | **Power bank, 5 V, 2 A or more** | powers the gate, which feeds the other receivers |
 
 ### Wiring
