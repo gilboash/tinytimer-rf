@@ -1,11 +1,11 @@
 """Gate case for the receiver array: the gate (receiver 1, XIAO ESP32-C5 with the Wio-SX1262 LoRa
-module stacked on top), up to three more XIAO ESP32-C5 receivers, and a STEMMA QT 5-port hub.
+module under it), up to three more XIAO ESP32-C5 receivers, and a STEMMA QT 5-port hub.
 
 A long, narrow box. The boards stand in one row with their USB-C ports out through the front wall;
 the hub sits on a balcony of four pillars right above receivers 2-4, so every hub cable runs a
 few centimetres straight up. Behind the boards: SMA bulkheads for the four 5.8 GHz antennas in the
 back wall and one for the LoRa antenna at the back of the left wall. Receivers clip under a hook at
-their back edge; the lid presses the gate's stack down.
+their back edge; the gate stands on its legs like them, but its stack is taller, so its USB-C sits higher.
 
     python3 -m pip install manifold3d numpy matplotlib
     python3 case/gate_case.py            # writes case/out/gate_case_base.stl, _lid.stl, preview.png
@@ -35,25 +35,29 @@ FIT = 0.5               # clearance around each board (total, per axis)
 GAP = 4.0               # between neighbouring board pockets
 SIDE_MARGIN = 8.0       # between the outer pockets and the side walls (room for the front screw bosses)
 
-# Board heights. A receiver sits on rails that clear the solder joints under it. The gate's C5 has
-# the LoRa module's header pins sticking out underneath, so it sits higher.
+# Board heights. Every board stands on the header pins under it: two rails between the pin rows hold it up
+# and the pins hang free. The gate is the XIAO C5 plugged into the Wio-SX1262, whose legs go down like a
+# receiver's, so it stands on the same kind of rails but its stack is taller and its USB-C higher.
 RX_PINS = 8.5           # receiver: header pins (plastic + pins) under its PCB (measured 13 overall); 0 if
                         # you have none or cut them off (the receivers only use 4 soldered wires)
-GATE_RAIL_H = 1.0       # gate: floor to the bottom of the stack
 RX_TOP = 4.5            # receiver: PCB underside to the top of its tallest part (shield can, USB-C)
-GATE_STACK_TOP = 14.5   # gate: the whole C5 + LoRa stack, pins included (measured 14.5)
-HOOK = 0.8              # how far a receiver's clip reaches over the back edge of its PCB
+GATE_PINS = RX_PINS     # gate: the module's legs under its PCB (same as the receivers')
+GATE_HEIGHT = 28.5      # gate: from the tips of the legs to the top of the C5 (USB-C / shield); read off the
+                        # caliper scale in the photos as 28-29 mm
+HOOK = 0.8              # how far a clip reaches over the back edge of a PCB
 GATE_POST_BACK = 0.7    # the gate's back post sits this much further back (its stack is a bit longer)
-GATE_POST_H = 8.0       # the gate's back post: height above the bottom of the stack
+POST_T = 2.2            # thickness of the springy back posts (front to back)
+POST_W = 5.0            # and their width
+FIN_T = 1.8             # the two locating fins at the front of each pocket: thickness
+FIN_L = 4.0             # and length (front to back)
 
 # USB-C: the opening fits the plug's moulded body, centred on the receptacle.
 USB_CENTER_ABOVE_PCB = PCB_T + 1.6
-# The gate's stack goes in upside down (LoRa module at the bottom, the C5 on top facing down), so its USB-C
-# ends up near the receivers' height; the receivers are then raised to match exactly.
-GATE_FLIPPED = True
-GATE_USB_ABOVE = GATE_STACK_TOP - USB_CENTER_ABOVE_PCB if GATE_FLIPPED else USB_CENTER_ABOVE_PCB
-# receiver: floor to the underside of its PCB: its pins clear the floor and its USB-C is level with the gate's
-RAIL_H = max(RX_PINS + 0.3, GATE_RAIL_H + GATE_USB_ABOVE - USB_CENTER_ABOVE_PCB)
+RAIL_H = RX_PINS + 0.3                       # receiver: floor to the underside of its PCB (pins clear the floor)
+GATE_RAIL_H = GATE_PINS + 0.3                # gate: floor to the underside of the module's PCB
+GATE_STACK_H = GATE_HEIGHT - GATE_PINS       # gate: module PCB underside up to the top of the C5
+GATE_TOP = GATE_RAIL_H + GATE_STACK_H        # gate: floor to the top of its stack
+GATE_USB_ABOVE = GATE_STACK_H - 1.6          # gate: module PCB underside to the middle of the C5's USB-C
 USB_OPEN_W = 12.0
 USB_OPEN_H = 7.0
 USB_OPEN_R = 2.0
@@ -77,7 +81,7 @@ SMA_RING_R = 6.5        # raised seat for the nut, inside
 SMA_RING_T = 1.0
 SMA_ZONE = 15.0         # between the back of the boards and the back wall: bulkhead bodies, pigtails
 SMA_Z = 10.0            # hole centre above the floor
-HEADROOM = 3.0          # above the gate stack, under the lid
+HEADROOM = 2.0          # above the gate stack, under the lid
 
 SCREW_PILOT = 1.8       # M2 self-tapping screws into the bosses
 SCREW_CLEAR = 2.4
@@ -91,7 +95,7 @@ POCKET_L = BOARD_L + FIT
 INNER_W = 2 * SIDE_MARGIN + N_BOARDS * POCKET_W + (N_BOARDS - 1) * GAP
 INNER_D = POCKET_L + SMA_ZONE
 HUB_Z = RAIL_H + RX_TOP + RX_CLEAR        # floor to the hub's underside
-INNER_H = max(GATE_RAIL_H + GATE_STACK_TOP + HEADROOM, HUB_Z + HUB_T + HUB_PLUGS + 1.0)
+INNER_H = max(GATE_TOP + HEADROOM, HUB_Z + HUB_T + HUB_PLUGS + 1.0)
 OUT_W, OUT_D = INNER_W + 2 * WALL, INNER_D + 2 * WALL
 BASE_H = FLOOR + INNER_H
 
@@ -169,24 +173,27 @@ def base():
         # two rails under the middle of the board, clear of the castellated edge pins
         for rx in (x0 + 3.5, x0 + POCKET_W - 3.5 - 1.6):
             adds.append(box(rx, y0, FLOOR, 1.6, POCKET_L, rail))
-        # two short fins locating it at the front
-        for fx in (x0 - 1.2, x0 + POCKET_W):
-            adds.append(box(fx, y0, FLOOR, 1.2, 2.5, rail + PCB_T + 1.5))
-        # behind the board's centre: a springy post; on a receiver it hooks over the PCB's back edge
-        post_h = rail + (GATE_POST_H if i == 0 else PCB_T + 2.2)
-        px, py = pocket_cx(i) - 2.0, y0 + POCKET_L + (GATE_POST_BACK if i == 0 else 0)
-        adds.append(box(px, py, FLOOR, 4.0, 1.4, post_h))
-        if i > 0:
-            hook = Manifold.batch_hull([box(px, py - HOOK, FLOOR + rail + PCB_T + 0.15, 4.0, HOOK + 0.01, 0.01),
-                                        box(px, py - 0.01, FLOOR + rail + PCB_T + 0.15, 4.0, 0.02, 1.4)])
-            adds.append(hook)
+        # two fins locating it at the front
+        for fx in (x0 - FIN_T, x0 + POCKET_W):
+            adds.append(box(fx, y0, FLOOR, FIN_T, FIN_L, rail + PCB_T + 1.5))
+        # behind the board's centre: a springy post whose hook goes over the PCB's back edge (the gate's
+        # is the LoRa module's PCB, a bit longer)
+        post_h = rail + PCB_T + 2.2
+        px, py = pocket_cx(i) - POST_W / 2, y0 + POCKET_L + (GATE_POST_BACK if i == 0 else 0)
+        adds.append(box(px, py, FLOOR, POST_W, POST_T, post_h))
+        hook = Manifold.batch_hull([box(px, py - HOOK, FLOOR + rail + PCB_T + 0.15, POST_W, HOOK + 0.01, 0.01),
+                                    box(px, py - 0.01, FLOOR + rail + PCB_T + 0.15, POST_W, 0.02, POST_T)])
+        adds.append(hook)
         # USB-C opening through the front wall, centred on the receptacle
         zc = FLOOR + rail + (GATE_USB_ABOVE if i == 0 else USB_CENTER_ABOVE_PCB)
         cuts.append(usb_cut(pocket_cx(i), zc))
         # receiver number as raised dots above the opening (1 dot = receiver 1, the gate)
         for k in range(i + 1):
             dx = (k - i / 2) * 2.6
-            adds.append(Manifold.sphere(0.9, 24).translate([pocket_cx(i) + dx, 0, zc + USB_OPEN_H / 2 + 2.6]))
+            dz = zc + USB_OPEN_H / 2 + 2.6
+            if dz + 1.5 > BASE_H:   # the gate's opening is high: the dots go below it
+                dz = zc - USB_OPEN_H / 2 - 2.6
+            adds.append(Manifold.sphere(0.9, 24).translate([pocket_cx(i) + dx, 0, dz]))
     # the hub's balcony: a pillar in the gap next to each mounting hole, a peg up into the hole
     for hx, hy in hub_holes():
         gx = gap_cx(hx)
@@ -245,8 +252,7 @@ def lid():
         cuts.append(Manifold.cylinder(1.2, 2.3, SCREW_CLEAR / 2, 32).translate([bx, by, -0.01]))  # countersink
         cuts.append(cyl(bx, by, LID - 0.1, BOSS_R + 0.6, LIP + 1))  # the lip steps around the bosses
     # the gate: a rib pressing its stack down
-    top = GATE_RAIL_H + GATE_STACK_TOP
-    adds.append(box(pocket_cx(0) - 5, WALL + POCKET_L * 0.55, LID, 10, 1.4, INNER_H - top))
+    adds.append(box(pocket_cx(0) - 5, WALL + POCKET_L * 0.55, LID, 10, 1.4, INNER_H - GATE_TOP))
     # the hub: a tube over each peg presses its corner onto the balcony
     for hx, hy in hub_holes():
         h = INNER_H - HUB_Z - HUB_T - 0.2
@@ -268,13 +274,20 @@ def ghosts():
     for i in range(N_BOARDS):
         x0 = pocket_x(i) + FIT / 2
         z0 = FLOOR + (GATE_RAIL_H if i == 0 else RAIL_H)
-        h = GATE_STACK_TOP if i == 0 else RX_TOP
         parts.append(box(x0, WALL + FIT / 2, z0, BOARD_W, BOARD_L, PCB_T))
-        parts.append(box(x0 + 2, WALL + 3, z0 + PCB_T, BOARD_W - 4, BOARD_L - 6, h - PCB_T if i == 0 else 2.6))
-        parts.append(box(x0 + BOARD_W / 2 - 4.5, WALL - 0.8, z0 + PCB_T, 9, 7.5, 3.2))
-        if i > 0 and RX_PINS:   # the two rows of header pins under a receiver
+        if i == 0:   # the C5 plugged into the module: a block of sockets between them
+            parts.append(box(x0 + 0.6, WALL + 1, z0 + PCB_T, 2.5, BOARD_L - 2, GATE_STACK_H - 2 * PCB_T - 2.6 + 1.6))
+            parts.append(box(x0 + BOARD_W - 3.1, WALL + 1, z0 + PCB_T, 2.5, BOARD_L - 2, GATE_STACK_H - 2 * PCB_T - 2.6 + 1.6))
+            ztop = z0 + GATE_STACK_H
+            parts.append(box(x0, WALL + FIT / 2, ztop - 4.2 - PCB_T + 1.0, BOARD_W, BOARD_L, PCB_T))
+            parts.append(box(x0 + BOARD_W / 2 - 4.5, WALL - 0.8, ztop - 3.2, 9, 7.5, 3.2))
+        else:
+            parts.append(box(x0 + 2, WALL + 3, z0 + PCB_T, BOARD_W - 4, BOARD_L - 6, 2.6))
+            parts.append(box(x0 + BOARD_W / 2 - 4.5, WALL - 0.8, z0 + PCB_T, 9, 7.5, 3.2))
+        pins = GATE_PINS if i == 0 else RX_PINS
+        if pins:   # the two rows of header pins under a board
             for px in (x0 + 0.6, x0 + BOARD_W - 3.1):
-                parts.append(box(px, WALL + 1, z0 - RX_PINS, 2.5, BOARD_L - 2, RX_PINS))
+                parts.append(box(px, WALL + 1, z0 - pins, 2.5, BOARD_L - 2, pins))
     # the hub on its balcony, plugs up
     hx, hy, w, d = hub_rect()
     z = FLOOR + HUB_Z

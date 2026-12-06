@@ -5,16 +5,17 @@ C5 receivers and the STEMMA QT 5-port hub.
 
 ![preview](out/preview.png)
 
-- **A long, narrow box, about 105 × 40 × 34 mm.** The boards stand in one row with all four USB-C ports out
+- **A long, narrow box, about 105 × 40 × 35 mm.** The boards stand in one row with all four USB-C ports out
   through the front wall. Raised dots above each opening give the receiver number (one dot is the gate).
 - **The hub sits on a balcony** right above receivers 2–4: four pillars stand in the gaps beside receiver 3,
   each with a peg into one of the hub's corner mounting holes, and four tubes on the lid press the corners down.
   The plugs face up, so every hub cable runs a few centimetres from the hub down to its board.
 - **Holding the boards:** each board slides in USB-C first against the front wall, between two fins. A receiver
   stands on its header pins and two rails between the pin rows, and its back edge clicks under the hook of a
-  small springy post (push the post back to take it out). The gate's stack goes in **upside down** (LoRa module at
-  the bottom, the C5 on top facing down), so its USB-C is level with the receivers'; it sits on low rails and a
-  rib on the lid presses it down.
+  small springy post (push the post back to take it out). The gate (the C5 plugged into the LoRa module) stands on
+  the module's legs the same way, but its stack is taller, so **its USB-C opening sits higher** than the three
+  receivers'. The posts and the two fins at the front of each pocket are thick (2.2 and 1.8 mm) so they hold firmly;
+  a short rib on the lid presses down on the gate.
 - **Antenna outputs:** four **SMA bulkhead** holes in the back wall, one behind each C5 for its 5.8 GHz antenna,
   and one at the back of the left wall, behind the gate, for the **LoRa** antenna, so the LoRa antenna points
   away from the 5.8 GHz ones. Each hole is a round 6.5 mm (your SMA thread measured 6.35) with a raised seat inside for the
@@ -42,14 +43,15 @@ then `python3 case/gate_case.py`):
 | Parameter | Default | What to measure |
 |---|---|---|
 | `BOARD_W`, `BOARD_L` | 17.8, 21.0 mm (measured) | the C5 board outline, without the USB-C socket |
-| `GATE_STACK_TOP` | 14.5 mm (measured) | the whole gate stack, C5 + LoRa, pins included |
+| `GATE_HEIGHT` | 28.5 mm (caliper scale read as 28–29) | the gate, from the tips of its legs to the top of the C5's USB-C |
+| `GATE_PINS` | = `RX_PINS` | the LoRa module's legs under its PCB |
 | `RX_PINS` | 8.5 mm (measured) | header (plastic + pins) under a receiver; 0 if it has none. Cutting them off lowers the box ~6 mm |
 | `RX_TOP` | 4.5 mm | a receiver: underside of its PCB to the top of its shield can |
 | `HUB_W`, `HUB_D`, `HUB_T` | 25.6, 17.8, 1.6 mm (outline measured) | the hub board outline and thickness |
 | `HUB_HOLE_INSET`, `HUB_HOLE_D` | 2.5, 2.5 mm | the hub's corner mounting holes: centre from the edges, diameter |
 | `HUB_PLUGS` | 5.0 mm | height of a plug with its cable, above the hub's PCB |
 | `USB_CENTER_ABOVE_PCB` | 2.6 mm | underside of the PCB to the middle of the USB-C socket |
-| `GATE_FLIPPED` | True | the gate stack goes in upside down; the receivers are raised so all four USB-C ports line up |
+| `POST_T`, `POST_W`, `FIN_T`, `FIN_L` | 2.2, 5.0, 1.8, 4.0 mm | thickness and width of the back posts, thickness and length of the front fins |
 | `SMA_HOLE_D`, `SMA_FLAT` | 6.5, 0 mm (thread measured 6.35) | your SMA bulkhead's thread and the width across its flat (0 if it has none) |
 
 ## Printing
@@ -63,7 +65,7 @@ then `python3 case/gate_case.py`):
 1. Solder the hub cables to the boards first (GND, 5V, SDA on D7, SCL on D6; see the main README).
 2. Fit the SMA bulkheads (nut inside, against the raised seat) and plug each pigtail's U.FL into its board: the
    four back connectors go to the C5s in front of them, the side one to the LoRa module.
-3. Put the boards in, USB-C first against the front wall: the gate upside down on the left (one dot), then receivers 2, 3, 4,
+3. Put the boards in, USB-C first against the front wall: the gate on the left (one dot, its opening is the high one), then receivers 2, 3, 4,
    each pressed down at its back edge until it clicks under its hook.
 4. Put the hub on its balcony (its corner holes over the pegs, plugs up) and plug in the cables.
 5. Put the lid on (its tubes land on the hub's corners) and screw it on.
