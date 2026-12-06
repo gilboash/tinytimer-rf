@@ -317,6 +317,22 @@ static bool parse_channels(char *args, const profile_t *p, scan_config_t *c) {
 
 /* ---- Lap-timer commands (GATE mode) ---- */
 
+/* Why this board last started: a power dip or crash shows here (GATE?, ROLE?). */
+static const char *reset_name(void) {
+    switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return "power_on";
+    case ESP_RST_BROWNOUT: return "brownout";
+    case ESP_RST_PANIC: return "crash";
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT: return "watchdog";
+    case ESP_RST_SW: return "restart";
+    case ESP_RST_USB: return "usb";
+    case ESP_RST_EXT: return "reset_pin";
+    default: return "other";
+    }
+}
+
 /* "nodes":[...] for receivers 1..4 (master only: a node reports an empty list). */
 static void reply_nodes(void) {
     node_status_t ns[GATE_MAX_NODES + 1];
@@ -327,7 +343,10 @@ static void reply_nodes(void) {
         reply_add("%s{\"n\":%u,\"online\":%d,\"assigned\":%d,\"scanning\":%u,\"ok\":%" PRIu32 ",\"errors\":%" PRIu32
                   ",\"ago_ms\":%" PRId32 "}", n > 1 ? "," : "", n, ns[n].online, ns[n].assigned, ns[n].scanning, ns[n].ok,
                   ns[n].errors, ns[n].last_ok_ms ? (int32_t)(now - ns[n].last_ok_ms) : -1);
-    reply_add("]");
+    unsigned recov, boot_ms;
+    node_link_bus_info(&recov, &boot_ms);
+    reply_add("],\"bus\":{\"recoveries\":%u,\"boot_wait_ms\":%u},\"reset\":\"%s\",\"uptime_s\":%u", recov, boot_ms, reset_name(),
+              (unsigned)(now / 1000));
 }
 
 static void send_gate(void) {
@@ -424,15 +443,16 @@ static bool handle_gate(char *line) {
         reply_send();
     } else if (!strcmp(line, "ROLE?")) {
         if (!node_link_role()) {
-            link_printf("ROLE {\"role\":0,\"receiver\":1}\n");
+            link_printf("ROLE {\"role\":0,\"receiver\":1,\"reset\":\"%s\"}\n", reset_name());
         } else {
             const char *i2c;
             bool task;
             uint32_t rx, tx, bad;
             node_link_node_status(&i2c, &task, &rx, &tx, &bad);
             link_printf("ROLE {\"role\":%u,\"receiver\":%u,\"swapped\":%d,\"addr\":\"0x%02x\",\"i2c\":\"%s\",\"task\":%d,\"requests\":%" PRIu32
-                        ",\"reads\":%" PRIu32 ",\"refused\":%" PRIu32 "}\n",
-                        node_link_role(), node_link_role() + 1u, node_link_node_swapped(), NW_ADDR_BASE + node_link_role(), i2c, task, rx, tx, bad);
+                        ",\"reads\":%" PRIu32 ",\"refused\":%" PRIu32 ",\"heals\":%" PRIu32 ",\"reset\":\"%s\"}\n",
+                        node_link_role(), node_link_role() + 1u, node_link_node_swapped(), NW_ADDR_BASE + node_link_role(), i2c, task, rx, tx, bad,
+                        node_link_node_heals(), reset_name());
         }
     } else if (!strcmp(line, "NODES?")) {
         reply_add("NODES {");

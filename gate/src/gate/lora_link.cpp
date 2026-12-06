@@ -494,6 +494,7 @@ static void send_cal_result() {
 }
 
 static void lora_task(void *) {
+    node_link_boot_wait();  /* receivers first, so the base's first status lists them */
     start_rx();
     for (;;) {
         gate_pass_t p;

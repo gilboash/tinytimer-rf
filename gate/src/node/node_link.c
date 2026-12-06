@@ -31,6 +31,8 @@
 #define PROBE_EVERY 20     /* polls between visits to a receiver with no pilots (once a second) */
 #define OFFLINE_AFTER 3    /* failed polls in a row */
 #define XFER_TIMEOUT_MS 30
+#define NODE_SILENT_MS 3000  /* receiver: restart its I2C side after this long without the master */
+#define RECOVER_GAP_MS 5000  /* master: at most one stuck-bus recovery this often */
 #define NVS_NAMESPACE "node"
 #define NVS_KEY_ROLE "role"
 
@@ -74,6 +76,8 @@ static uint8_t rx_buf[sizeof(nw_req_cfg_t) + 8];
 static esp_err_t slave_err = ESP_ERR_INVALID_STATE;  /* not started */
 static bool node_task_up;
 static volatile uint32_t n_rx, n_tx, n_bad;  /* requests received / reads answered / requests refused */
+static volatile uint32_t n_heal;  /* times this receiver let go of a stuck bus */
+uint32_t node_link_node_heals(void) { return n_heal; }
 void node_link_node_status(const char **i2c, bool *task, uint32_t *rx, uint32_t *tx, uint32_t *bad) {
     *i2c = esp_err_to_name(slave_err);
     *task = node_task_up;
@@ -146,12 +150,28 @@ static void node_task(void *arg) {
     uint8_t boot;
     do boot = (uint8_t)esp_random(); while (!boot);
     uint8_t cfg_rev = 0, req_id = 0;
+    uint32_t last_req_ms = 0;  /* 0 = no request from the master yet */
     for (;;) {
         uint8_t ev;
         bool got = xQueueReceive(evq, &ev, pdMS_TO_TICKS(20)) == pdTRUE;
         gate_pass_t p;
         while (xQueueReceive(passq, &p, 0) == pdTRUE) np_ring_push(ring, p.pilot, p.pass_ms, p.peak);
-        if (!got) continue;
+        if (!got) {
+            /* The master asks every receiver at least once a second. Silence for longer, after it
+             * has been talking to us, means our I2C side may be hung holding SDA (a transfer cut
+             * off by a master restart): that blocks the whole bus and only a restart of this
+             * device clears it. Harmless when the master is simply gone. */
+            uint32_t now = now_ms();
+            if (last_req_ms && now - last_req_ms >= NODE_SILENT_MS) {
+                last_req_ms = now;
+                n_heal++;
+                i2c_del_slave_device(slv);
+                slave_open();
+                xQueueReset(evq);
+            }
+            continue;
+        }
+        last_req_ms = now_ms() | 1;
         if (ev == EV_RX) {
             uint8_t buf[sizeof(rx_buf)];
             size_t len = rx_len;
@@ -209,6 +229,10 @@ static i2c_master_bus_handle_t bus;
 static bool swapped;  /* SDA on D6, SCL on D7: wired the other way round (NODES SWAP) */
 static peer_t *peers;  /* [GATE_MAX_NODES + 1], heap (the C5's static RAM is nearly full) */
 static portMUX_TYPE smux = portMUX_INITIALIZER_UNLOCKED;
+static uint16_t recoveries;   /* stuck-bus recoveries since boot */
+static uint16_t boot_wait_ms; /* how long the boot wait for the receivers took (0 = not run) */
+static bool boot_probe;       /* during the boot wait: ask every receiver every cycle */
+static esp_err_t master_open(void);
 
 static void mark_failed(unsigned n) {
     peer_t *q = &peers[n];
@@ -222,7 +246,7 @@ static void mark_failed(unsigned n) {
             if (gate_get_rx(j + 1) == n) gate_remote_levels(j, 0, 0, false, false);
 }
 
-static void poll_node(unsigned n, uint8_t *req_id) {
+static bool poll_node(unsigned n, uint8_t *req_id) {
     peer_t *q = &peers[n];
     /* The table this node should scan: its pilots, every other pilot off. */
     nw_req_cfg_t cfg = {0};
@@ -247,7 +271,7 @@ static void poll_node(unsigned n, uint8_t *req_id) {
     if (e != ESP_OK) {
         if (e == ESP_ERR_TIMEOUT) i2c_master_bus_reset(bus);
         mark_failed(n);
-        return;
+        return false;
     }
     nw_resp_t r;
     int c = np_check_resp(in, sizeof(in), id, &r);
@@ -257,7 +281,7 @@ static void poll_node(unsigned n, uint8_t *req_id) {
         size_t rl = np_build_req(++*req_id, NULL, NULL, NW_REQ_RESYNC, rs);
         i2c_master_transmit(q->dev, rs, rl, XFER_TIMEOUT_MS);
         mark_failed(n);
-        return;
+        return false;
     }
     if (sim && q->sim == sim) q->sim = 0;  /* delivered */
     np_got_t got[NW_PASSES];
@@ -275,6 +299,54 @@ static void poll_node(unsigned n, uint8_t *req_id) {
     q->st.last_ok_ms = now | 1;
     q->st.scanning = r.scanning;
     portEXIT_CRITICAL(&smux);
+    return true;
+}
+
+static int sda_pin(void) { return swapped ? MASTER_SCL : MASTER_SDA; }
+static int scl_pin(void) { return swapped ? MASTER_SDA : MASTER_SCL; }
+
+/* A receiver that restarted (flashed, reset, plugged in) in the middle of a transfer can keep
+ * SDA low, waiting for clocks that never come, and then nothing on the bus answers. Clock SCL by
+ * hand until it lets go (the rest of a byte and its ACK: 9 pulses, 16 for margin), send a STOP,
+ * and open the bus again. */
+static void bus_recover(void) {
+    i2c_master_bus_handle_t b = bus;
+    bus = NULL;
+    if (b) {
+        for (unsigned n = 1; n <= GATE_MAX_NODES; n++)
+            if (peers[n].dev) i2c_master_bus_rm_device(peers[n].dev);
+        i2c_del_master_bus(b);
+    }
+    int sda = sda_pin(), scl = scl_pin();
+    gpio_reset_pin(sda);
+    gpio_reset_pin(scl);
+    gpio_set_direction(sda, GPIO_MODE_INPUT_OUTPUT_OD);
+    gpio_set_direction(scl, GPIO_MODE_INPUT_OUTPUT_OD);
+    gpio_set_pull_mode(sda, GPIO_PULLUP_ONLY);
+    gpio_set_pull_mode(scl, GPIO_PULLUP_ONLY);
+    gpio_set_level(sda, 1);
+    gpio_set_level(scl, 1);
+    esp_rom_delay_us(10);
+    if (gpio_get_level(sda)) {  /* not stuck: just reopen */
+        master_open();
+        return;
+    }
+    for (int k = 0; k < 16 && !gpio_get_level(sda); k++) {
+        gpio_set_level(scl, 0);
+        esp_rom_delay_us(5);
+        gpio_set_level(scl, 1);
+        esp_rom_delay_us(5);
+    }
+    gpio_set_level(scl, 0);  /* STOP: SDA rises while SCL is high */
+    esp_rom_delay_us(5);
+    gpio_set_level(sda, 0);
+    esp_rom_delay_us(5);
+    gpio_set_level(scl, 1);
+    esp_rom_delay_us(5);
+    gpio_set_level(sda, 1);
+    esp_rom_delay_us(5);
+    recoveries++;
+    master_open();
 }
 
 /* One receiver slot per call, each slot POLL_MS / GATE_MAX_NODES apart, so every receiver is
@@ -293,7 +365,54 @@ void node_link_master_tick(void) {
     for (unsigned p = 1; p <= GATE_SEATS; p++)
         if (gate_get_rx(p) == slot) assigned = true;
     peers[slot].st.assigned = assigned;
-    if (assigned || cycle % PROBE_EVERY == slot) poll_node(slot, &req_id);
+    if (!(assigned || boot_probe || cycle % PROBE_EVERY == slot)) return;
+    static uint32_t last_recover, last_any_ok;
+    if (poll_node(slot, &req_id)) {
+        last_any_ok = now;
+    } else if (now - last_any_ok >= 2000 && now - last_recover >= RECOVER_GAP_MS) {
+        /* Nothing on the bus has answered for 2 s: check for a stuck SDA and clock it free. */
+        last_recover = now;
+        bus_recover();
+    }
+}
+
+/* Uptime marks for the boot wait: never done before BOOT_MIN_MS (receivers boot about as fast
+ * as the master), done once no new receiver turned up for BOOT_SETTLE_MS and every receiver
+ * with pilots answers, given up at BOOT_MAX_MS. */
+#define BOOT_MIN_MS 3000
+#define BOOT_SETTLE_MS 1000
+#define BOOT_MAX_MS 8000
+void node_link_boot_wait(void) {
+    while (!peers || !bus) {
+        if (now_ms() >= BOOT_MAX_MS) return;
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    boot_probe = true;
+    uint8_t seen = 0;
+    uint32_t last_new = now_ms();
+    for (;;) {
+        node_link_master_tick();
+        uint32_t now = now_ms();
+        uint8_t m = node_link_online_mask();
+        if (m & ~seen) {
+            seen |= m;
+            last_new = now;
+        }
+        bool missing = false;
+        for (unsigned n = 1; n <= GATE_MAX_NODES; n++)
+            if (peers[n].st.assigned && !(m & (1u << (n - 1)))) missing = true;
+        if ((now >= BOOT_MIN_MS && !missing && now - last_new >= BOOT_SETTLE_MS) || now >= BOOT_MAX_MS) {
+            boot_wait_ms = (uint16_t)now;
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(2));
+    }
+    boot_probe = false;
+}
+
+void node_link_bus_info(unsigned *recov, unsigned *boot_ms) {
+    *recov = recoveries;
+    *boot_ms = boot_wait_ms;
 }
 
 static void master_task(void *arg) {  /* only when the LoRa task is not running */

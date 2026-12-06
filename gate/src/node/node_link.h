@@ -51,6 +51,14 @@ void node_link_lines(void);
 bool node_link_sim(unsigned n, unsigned pilot);
 /* Master: bit n-1 set when receiver n is online. */
 uint8_t node_link_online_mask(void);
+/* Master, from the LoRa task before it starts the radio: poll every receiver until those with
+ * pilots answer and no new one has turned up for a second (3 to 8 s after boot), so the base's
+ * first status already lists them. */
+void node_link_boot_wait(void);
+/* Master: stuck-bus recoveries since boot, and the uptime (ms) when the boot wait ended. */
+void node_link_bus_info(unsigned *recoveries, unsigned *boot_wait_ms);
+/* Node: times it restarted its I2C side to let go of a stuck bus. */
+uint32_t node_link_node_heals(void);
 
 #ifdef __cplusplus
 }
