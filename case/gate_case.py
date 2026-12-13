@@ -41,9 +41,10 @@ SIDE_MARGIN = 8.0       # between the outer pockets and the side walls (room for
 RX_PINS = 8.5           # receiver: header pins (plastic + pins) under its PCB (measured 13 overall); 0 if
                         # you have none or cut them off (the receivers only use 4 soldered wires)
 RX_TOP = 4.5            # receiver: PCB underside to the top of its tallest part (shield can, USB-C)
-GATE_PINS = RX_PINS     # gate: the module's legs under its PCB (same as the receivers')
-GATE_HEIGHT = 21.0      # gate: from the tips of the legs to the top of the C5 (USB-C / shield) (measured 21;
-                        # the stack is 21 long without the USB-C socket, 23 with it)
+GATE_PINS = RX_PINS - 3.0   # gate: floor to the module's PCB is this + 0.3. The module's legs stand 3 mm lower than the
+                        # receivers' (its USB-C sat 3 mm too high with the full receiver height; tuned on a print)
+GATE_STACK_H = 12.5     # gate: the module's PCB underside up to the top of the C5 (USB-C / shield). The whole gate
+                        # measures 21 from the leg tips to the top (23 long with the USB-C socket).
 HOOK = 0.8              # how far a clip reaches over the back edge of a PCB
 GATE_POST_BACK = 0.7    # the gate's back post sits this much further back (its stack is a bit longer)
 POST_T = 2.2            # thickness of the springy back posts (front to back)
@@ -55,7 +56,6 @@ FIN_L = 4.0             # and length (front to back)
 USB_CENTER_ABOVE_PCB = PCB_T + 1.6
 RAIL_H = RX_PINS + 0.3                       # receiver: floor to the underside of its PCB (pins clear the floor)
 GATE_RAIL_H = GATE_PINS + 0.3                # gate: floor to the underside of the module's PCB
-GATE_STACK_H = GATE_HEIGHT - GATE_PINS       # gate: module PCB underside up to the top of the C5
 GATE_TOP = GATE_RAIL_H + GATE_STACK_H        # gate: floor to the top of its stack
 GATE_USB_ABOVE = GATE_STACK_H - 1.6          # gate: module PCB underside to the middle of the C5's USB-C
 USB_OPEN_W = 12.0
