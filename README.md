@@ -226,10 +226,30 @@ Putting it together (print settings in [`case/README.md`](case/README.md#printin
 
 1. **Solder the hub cables** to all four boards and **flash them** first (see [Flashing](#flashing)).
 2. **Fit the SMA bulkheads** (nut inside, against the raised seat) and plug each pigtail's U.FL into its board: the
-   four in the back wall go to the C5 in front of each, the one in the left wall to the LoRa module.
-3. **Put the boards in**, USB-C first against the front wall: the master on the left (one dot; its opening is the
-   high one), then receivers 2, 3 and 4. Press each down at its back edge until it clicks under its hook.
+   four in the back wall go to the C5 in front of each, the one in the left wall to the LoRa module. Or, as in the
+   photos, plug the boards' own flat antennas in and run their leads out through the same holes.
+3. **Put the boards in**, USB-C first against the front wall: the master on the left (one dot), then receivers 2,
+   3 and 4. Press each down at its back edge until it clicks under its hook. Each USB-C should sit right in its
+   opening.
+
+   <p>
+     <img src="docs/images/case-assembly-hub-lifted.jpg" alt="The boards standing on their rails, each held by a back post, with the hub lifted and its cables plugged in" width="49%">
+     <img src="docs/images/case-assembly-front.jpg" alt="The front wall: four USB-C sockets lined up with their openings" width="49%">
+   </p>
+
+   *Left: the hub lifted out of the way. The receivers stand on their header pins between the rails, the back edge of
+   each clicked under its post, and their antenna leads leave through the back wall. Right: the front, with every USB-C
+   socket in its opening and the number dots above them.*
 4. **Put the hub on its pillars** (corner holes over the pegs, plugs up) and plug in the four cables.
+
+   <p>
+     <img src="docs/images/case-assembly-open.jpg" alt="The open case: the hub on its pillars above the receivers, four cables to the boards" width="49%">
+     <img src="docs/images/case-assembly-master.jpg" alt="The master (C5 on the Wio-SX1262) at the left end, next to receiver 2 under the hub" width="49%">
+   </p>
+
+   *Left: the open case ready for the lid, the hub on its pillars above receivers 2 to 4 with a cable to every board.
+   Right: the master at the end of the row (the C5 on the Wio-SX1262's black header), its hub cable soldered on top,
+   next to receiver 2 under the hub.*
 5. **Close the lid** (its tubes land on the hub's corners, its rib on the master) with four M2 × 6 mm screws.
 6. **Screw the antennas on** outside, the 5.8 GHz ones all pointing the same way. Power goes into the master's
    USB-C only.
