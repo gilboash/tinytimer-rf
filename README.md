@@ -63,8 +63,16 @@ fewer C5s and no hub for a single-C5 gate.
 | 2 | **USB-C data cables** | flashing, powering | Must be data cables, not charge-only. |
 | 1 | **USB power for the gate**: a **21700 battery power-bank case** (the red one in the photo below, with a built-in USB-C lead and a charge display) or any 5 V power bank, **5 V, 2 A or more** | powering the gate unit away from a computer | A 21700 cell in a power-bank case gives many hours; a gate with four C5s draws about 2 W at most. It plugs into the master only. |
 | 1 set | **Gate case** (optional) | the gate unit | **3D-printed, in this repo:** `case/out/gate_case_base.stl` and `gate_case_lid.stl`, 105 × 40 × 33 mm, plus four M2 × 6 mm self-tapping screws. See [The gate case](#the-gate-case). |
+| 5 (with the case) | **U.FL (IPEX MHF1) to SMA female bulkhead pigtail**, D-cut, 10–15 cm | antennas out of the gate case | Four for the C5s, one for the LoRa module. Without them, run the flat antennas' U.FL leads out through the same holes. |
+| 4 + 1 (with the case) | **SMA antennas**: four 5.8 GHz, one 868 MHz (EU) or 915 MHz (US) | outside the gate case | RP-SMA or SMA: match the pigtails. |
 | 1 | **Base case** (optional) | base | **[thing:7431467 on Thingiverse](https://www.thingiverse.com/thing:7431467)** (it also fits a single-C5 gate). Any case works that keeps the antenna outside metal and USB-C reachable. |
 | – | A phone with WiFi | race page | Any modern phone. |
+
+**Shopping list at a glance** (gate of a master and three receivers in the printed case, plus the base): 4 XIAO
+ESP32-C5, 1 Wio-SX1262 for XIAO, 1 XIAO ESP32-S3 + Wio-SX1262 kit, 1 five-port STEMMA QT hub, 4 JST-SH 4-pin
+10 cm cables, 2 strips of 1×7 headers, 5 U.FL-to-SMA pigtails, 4 SMA 5.8 GHz antennas and 1 SMA 868/915 MHz
+antenna (or the antennas that ship with the boards), 4 M2 × 6 mm self-tapping screws, a 5 V power bank, two USB-C
+data cables, and the printed case.
 
 > **Region.** The LoRa link runs on **EU 868.1 MHz** (SRD band, 1 % duty cycle: the firmware stays well under
 > it) out of the box, or **US 915 MHz** (500 kHz wide). Switch on the pages, see [Region](#region). Check your
@@ -97,6 +105,10 @@ Everything below that says `pio` means `.venv/bin/pio`. On Windows use `.venv\Sc
 ---
 
 ## Assembly
+
+**Build order.** 1) Stack and solder the master. 2) Solder a hub cable to every C5. 3) Flash each board over USB and
+set its role, with its hub cable unplugged ([Flashing](#flashing)). 4) Fit the boards, the hub and the antennas in
+the case. 5) Plug in the hub cables and power the master only.
 
 ### Antennas: read this first
 
@@ -183,6 +195,16 @@ hub, see [Flashing](#flashing).
   if you set it up with `ROLE RECEIVER <n> SWAP`.
 - Keep the bus short (well under 50 cm) and the 5.8 GHz antennas a few cm apart.
 
+Wiring one board:
+
+1. **Cut one 4-pin cable** about 6–8 cm from one plug (the plug end goes to the hub) and strip 2 mm of each wire.
+2. **Find the wires** with the meter: plug the cable into the hub and beep each loose wire against the hub's GND,
+   VIN, SDA and SCL pads. Note the colours; use the same colours on every board.
+3. **Tin and solder** GND to GND, VIN to 5V, SDA to D7 and SCL to D6, from the top of the board's pins. On the
+   master solder to the C5's pins above the LoRa module.
+4. **Check** with the meter that 5V and GND are not shorted and that no wire bridges to a neighbouring pin.
+5. **Leave it unplugged from the hub** until the board is flashed and its role is set.
+
 
 ### The gate case
 
@@ -199,6 +221,18 @@ the front so each board can be flashed and its role set without opening it. The 
 each clicking under a hook at its back edge; the hub sits on four pillars above receivers 2 to 4 and the lid presses
 it down. Antennas leave through round holes in the back wall (and the side wall for the LoRa one). Files, measurements
 and the parameters to adjust for your parts are in [`case/README.md`](case/README.md); the model is `case/gate_case.py`.
+
+Putting it together (print settings in [`case/README.md`](case/README.md#printing)):
+
+1. **Solder the hub cables** to all four boards and **flash them** first (see [Flashing](#flashing)).
+2. **Fit the SMA bulkheads** (nut inside, against the raised seat) and plug each pigtail's U.FL into its board: the
+   four in the back wall go to the C5 in front of each, the one in the left wall to the LoRa module.
+3. **Put the boards in**, USB-C first against the front wall: the master on the left (one dot; its opening is the
+   high one), then receivers 2, 3 and 4. Press each down at its back edge until it clicks under its hook.
+4. **Put the hub on its pillars** (corner holes over the pegs, plugs up) and plug in the four cables.
+5. **Close the lid** (its tubes land on the hub's corners, its rib on the master) with four M2 × 6 mm screws.
+6. **Screw the antennas on** outside, the 5.8 GHz ones all pointing the same way. Power goes into the master's
+   USB-C only.
 
 ### The base
 
