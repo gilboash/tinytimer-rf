@@ -13,7 +13,7 @@
 
   <section class="card c8">
     <h2>Pilots on this gate</h2>
-    <table><thead><tr><th></th><th>Pilot</th><th class="num">Level</th><th>Freq</th><th class="num">Enter <span class="u2">dB</span></th><th class="num">Exit <span class="u2">dB</span></th><th class="num">Passes</th><th></th></tr></thead>
+    <table><thead><tr><th></th><th>Pilot</th><th class="num">Level</th><th title="which C5 scans this pilot: this gate, or a receiver node on its I2C bus">Receiver</th><th>Freq</th><th class="num">Enter <span class="u2">dB</span></th><th class="num">Exit <span class="u2">dB</span></th><th class="num">Passes</th><th></th></tr></thead>
     <tbody id="rows"></tbody></table>
     <div class="row" style="margin-top:12px">
       <button id="saveGate" title="Store pilots, thresholds and gate id in the gate's flash so it boots into the same setup">Save to gate flash</button>
@@ -34,6 +34,17 @@
   </section>
 
   <section class="card c6"><h2>Gate node</h2><div class="mono" id="gateInfo">no data</div></section>
+  <section class="card c6">
+    <div class="row" style="justify-content:space-between"><h2 style="margin:0">Receivers</h2><span class="muted" id="rxCount"></span></div>
+    <div id="rxList" style="margin-top:6px">no data (gate not on USB)</div>
+    <h2 style="margin-top:16px">This board's role</h2>
+    <div class="row">
+      <label class="field">Role<select id="roleSel"><option value="0">Receiver 1 · the gate (LoRa)</option><option value="1">Receiver 2</option><option value="2">Receiver 3</option><option value="3">Receiver 4</option><option value="4">Receiver 5</option></select></label>
+      <button id="roleBtn" style="align-self:end">Set role and restart</button>
+    </div>
+    <div class="muted" id="roleMsg" style="margin-top:6px"></div>
+    <div class="help">Set this once per board while it is on USB. <b>Receiver 1</b> is the gate itself (the board with the LoRa module); it scans its own pilots and polls receivers 2&ndash;5 over I2C. Every other C5 gets the next free number and scans the pilots assigned to it in the <b>Receiver</b> column. <b>Test pass</b> makes a receiver report a pass for one of its pilots, end to end.</div>
+  </section>
   <section class="card c6"><h2>LoRa</h2><div class="mono" id="loraInfo">no data</div><div class="mono muted" id="statusInfo" style="margin-top:8px"></div>
     <h2 style="margin-top:16px">Pairing</h2>
     <div class="mono ink2" id="gNet">–</div>
@@ -73,6 +84,7 @@ function pilotRows() {
     <td><button class="pilotbtn ${p.n === sel ? 'sel' : ''}" data-pick="${p.n}" style="--c:${PCOL(p.n)}">P${p.n}</button></td>
     <td>${esc(p.name)}</td>
     <td class="num mono" id="lv${p.n}">–</td>
+    <td><select data-k="rx">${rxOptions(p.rx || 0, gateRxOnline())}</select></td>
     <td><select data-k="freq">${RACEBAND.map((f, i) => `<option value="${f}" ${f === p.freq ? 'selected' : ''}>R${i + 1} ${f}</option>`).join('')}</select>
       <label class="check"><input type="checkbox" data-k="enabled" ${p.enabled ? 'checked' : ''}>on</label></td>
     <td class="num"><input type="number" step="0.25" data-k="enter" value="${dbShow(p.enter)}"></td>
@@ -92,7 +104,7 @@ $('#rows').addEventListener('click', e => {
   }
 });
 $('#rows').addEventListener('change', e => {   // freq / enable apply immediately
-  const k = e.target.dataset.k; if (k !== 'freq' && k !== 'enabled') return;
+  const k = e.target.dataset.k; if (k !== 'freq' && k !== 'enabled' && k !== 'rx') return;
   const tr = e.target.closest('tr');
   post('/api/pilot', { n: +tr.dataset.n, [k]: k === 'enabled' ? e.target.checked : +e.target.value });
 });
@@ -111,6 +123,47 @@ function logLine(m) {
   el.appendChild(d); while (el.childElementCount > 300) el.firstChild.remove();
   if (stick) el.scrollTop = el.scrollHeight;
 }
+function gateRxOnline() {
+  const s = new Set([0]);
+  ((App.gate.gate && App.gate.gate.nodes) || []).forEach(nd => { if (nd.online) s.add(nd.n); });
+  return s;
+}
+function usbLevel(n) {
+  return lastLevels && lastLevels.l && lastLevels.l[n - 1] ? Math.max(lastLevels.l[n - 1], (lastLevels.h || [])[n - 1] || 0) : null;
+}
+function nodeUi() {
+  const g = App.gate.gate;
+  if (!g) { $('#rxList').textContent = 'no data (gate not on USB)'; $('#rxCount').textContent = ''; return; }
+  if (document.activeElement !== $('#roleSel')) $('#roleSel').value = String(g.role || 0);
+  if (g.role) {
+    $('#rxCount').textContent = '';
+    $('#rxList').innerHTML = `This board is <b>receiver ${g.role + 1}</b>. It scans the pilots the gate (receiver 1) assigns to it.`;
+    return;
+  }
+  const on = gateRxOnline(), used = new Set((App.cfg ? App.cfg.pilots : []).map(p => p.rx || 0));
+  const list = [0, 1, 2, 3, 4].filter(r => r === 0 || on.has(r) || used.has(r)).map(r => {
+    const nd = (g.nodes || []).find(x => x.n === r);
+    return { r, online: r === 0 ? true : on.has(r),
+      detail: r === 0 ? 'built into this gate' : nd ? `I2C 0x${(0x10 + r).toString(16)} · polls ${nd.ok} answered, ${nd.errors} failed` +
+        (nd.ago_ms >= 0 ? ` · last answer ${nd.ago_ms < 1000 ? nd.ago_ms + ' ms' : (nd.ago_ms / 1000).toFixed(0) + ' s'} ago` : ' · never answered') : '' };
+  });
+  $('#rxCount').textContent = `${on.size} connected`;
+  if (document.activeElement && document.activeElement.closest('#rxList')) return;
+  $('#rxList').innerHTML = receiversHtml(list, usbLevel, true);
+}
+$('#rxList').addEventListener('click', e => {
+  const n = +e.target.dataset.rxtest;
+  if (!n) return;
+  post('/api/gate/simpass', { pilot: n }).then(r => { if (r.error) { rxTests[n] = { t: Date.now(), text: r.error }; nodeUi(); } });
+  rxTestStart(n, nodeUi);
+  e.target.blur();
+});
+$('#roleBtn').onclick = async () => {
+  const r = +$('#roleSel').value;
+  if (!confirm(r ? `Make this board receiver ${r + 1}? It restarts, stops using LoRa and waits for the gate.` : 'Make this board receiver 1, the gate? It restarts.')) return;
+  const res = await post('/api/gate/cmd', { line: `ROLE RECEIVER ${r + 1}` });
+  $('#roleMsg').textContent = res.error || 'restarting…';
+};
 function gatePairUi(l) {
   if (!l || l.net == null) { $('#gNet').textContent = 'no LoRa report from the gate yet'; return; }
   $('#gNet').textContent = (l.net ? `network ${l.net}` : 'open network (not paired)') + ' · ' + (l.region === 'US915' ? 'US 915 MHz' : 'EU 868 MHz') +
@@ -136,6 +189,7 @@ function infoCards() {
   $('#gateInfo').innerHTML = g ? `gate id ${g.id} · min lap ${g.min_lap_ms} ms<br>USB ${esc(d.gate || '–')}<br>` +
     g.pilots.filter(p => p.freq).map(p => `P${p.n} ${p.freq} MHz  enter ${dbShow(p.enter)} ${levelShort()} (code ${p.enter})  exit ${dbShow(p.exit)} (code ${p.exit})  passes ${p.count}`).join('<br>') : 'no data (gate not on USB)';
   gatePairUi(l);
+  nodeUi();
   $('#loraInfo').innerHTML = l ? (l.up ? `radio up · ${l.freq} MHz SF${l.sf}<br>tx ${l.tx} · acked ${l.acked} · retries ${l.retries} · dropped ${l.dropped} · pending ${l.pending}<br>rx ${l.rx} · cfg received ${l.cfg_rx}<br>last uplink as seen by base: ${l.rssi} dBm / ${l.snr} dB SNR`
     : `<span style="color:var(--bad)">radio NOT up</span> (RadioLib error ${l.err}). Check the Wio-SX1262 module on the XIAO C5 and the pin map in gate/src/gate/board_pins.h.`) : 'no data';
   const st = Object.values(App.status);
@@ -219,6 +273,7 @@ onMsg(m => {
   else if (m.type === 'term') logLine(m);
   else if (m.type === 'gate') { pilotRows(); infoCards(); }
   else if (m.type === 'lora' || m.type === 'devices' || m.type === 'status') infoCards();
+  else if (m.type === 'pass') rxTestSeen(m.pilot, nodeUi);
   else if (m.type === 'levels' && !paused) {
     const d = m.d; lastLevels = d; cross = d.c; enabledMask = d.e;
     d.l.forEach((v, i) => { const b = buf[i + 1]; b.push([d.srv_t, v]); if (b.length > MAXKEEP * 12) b.splice(0, 100); });
@@ -228,6 +283,7 @@ onMsg(m => {
   }
 });
 setInterval(() => { if (cal) calSample(0); }, 250);
+setInterval(nodeUi, 1000);  /* receiver levels and poll counts */
 setInterval(() => { document.querySelectorAll('.unit').forEach(e => e.textContent = levelUnit()); document.querySelectorAll('.u2').forEach(e => e.textContent = levelShort()); }, 1000);
 </script>
 </body></html>

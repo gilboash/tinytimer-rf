@@ -19,6 +19,7 @@
 #include "gate.h"
 #include "gate_io.h"
 #include "lora_link.h"
+#include "node_link.h"
 #include "scanner.h"
 
 /* Required by the stock RF test archive; no shell is exposed. */
@@ -85,8 +86,14 @@ void app_main(void) {
     BOOT_CHECK(esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE));
     BOOT_CHECK(radio_init());
     BOOT_CHECK(gate_init()); /* before the scanner can feed seats */
-    BOOT_CHECK(lora_link_init());
+    /* Master (the default) owns LoRa and polls the receiver nodes; a node only answers the
+     * master over I2C (node_link.h). */
+    if (node_link_load_role()) gate_set_node_mode();
+    else BOOT_CHECK(lora_link_init());
     gate_io_start();
     BOOT_CHECK(scanner_init());
     commands_task_start(); /* silent from here on until a host speaks (commands.c) */
+    /* After the command task: its 6 KB stack needs one contiguous block, and the I2C driver's
+     * small allocations would split what is left. */
+    BOOT_CHECK(node_link_start());
 }

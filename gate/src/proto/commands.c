@@ -16,6 +16,7 @@
 #include "esp_app_desc.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "esp_heap_caps.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -31,6 +32,9 @@
 #include "gate.h"
 #include "gate_io.h"
 #include "lora_link.h"
+#include "node_link.h"
+#include "node_wire.h"
+#include "esp_system.h"
 
 /* Multi-part replies are assembled here and queued as one item: the scanner
  * task queues frames concurrently, and a frame landing between the pieces of
@@ -222,8 +226,9 @@ static bool gate_allowed(const char *line) {
                                         "METRICS RSSI", "METRICS SNR", "METRICS?", "GAIN?", "GAIN HARDWARE",
                                         "FILTER AUTO", "MODE GROUP", "MODE SINGLE", "CONFIG SAVE",
                                         "CONFIG RESET", "RECAL", "LEVELFILTER MEDIAN", "LEVELFILTER EMA",
-                                        "LEVELFILTER?", "PHYIDLE?", "GPIO?", "GATE?", "GATE RESET", "GATE SAVE", "LORA?", "STREAM?"};
-    static const char *const prefix[] = {"GAIN MANUAL ", "FFT ", "FILTER ", "IQCORR ", "PHYIDLE ", "THROTTLE ", "GPIO ", "PILOT ", "THRESH ", "NAME ", "RACESET ", "GATE ", "STREAM ", "SIMPASS ", "LORA "};
+                                        "LEVELFILTER?", "PHYIDLE?", "GPIO?", "GATE?", "GATE RESET", "GATE SAVE", "LORA?", "STREAM?",
+                                        "ROLE?", "NODES?", "ROLE MASTER", "NODES SCAN", "NODES SWAP", "NODES LINES", "STACKS?"};
+    static const char *const prefix[] = {"GAIN MANUAL ", "FFT ", "FILTER ", "IQCORR ", "PHYIDLE ", "THROTTLE ", "GPIO ", "PILOT ", "THRESH ", "NAME ", "RACESET ", "GATE ", "STREAM ", "SIMPASS ", "LORA ", "ROLE NODE ", "ROLE RECEIVER ", "RX "};
     for (unsigned j = 0; j < sizeof(exact) / sizeof(exact[0]); j++)
         if (!strcmp(line, exact[j])) return true;
     for (unsigned j = 0; j < sizeof(prefix) / sizeof(prefix[0]); j++)
@@ -312,12 +317,46 @@ static bool parse_channels(char *args, const profile_t *p, scan_config_t *c) {
 
 /* ---- Lap-timer commands (GATE mode) ---- */
 
+/* Why this board last started: a power dip or crash shows here (GATE?, ROLE?). */
+static const char *reset_name(void) {
+    switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return "power_on";
+    case ESP_RST_BROWNOUT: return "brownout";
+    case ESP_RST_PANIC: return "crash";
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT: return "watchdog";
+    case ESP_RST_SW: return "restart";
+    case ESP_RST_USB: return "usb";
+    case ESP_RST_EXT: return "reset_pin";
+    default: return "other";
+    }
+}
+
+/* "nodes":[...] for receivers 1..4 (master only: a node reports an empty list). */
+static void reply_nodes(void) {
+    node_status_t ns[GATE_MAX_NODES + 1];
+    node_link_status(ns);
+    uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
+    reply_add("\"nodes\":[");
+    for (unsigned n = 1; n <= GATE_MAX_NODES && !node_link_role(); n++)
+        reply_add("%s{\"n\":%u,\"online\":%d,\"assigned\":%d,\"scanning\":%u,\"ok\":%" PRIu32 ",\"errors\":%" PRIu32
+                  ",\"ago_ms\":%" PRId32 "}", n > 1 ? "," : "", n, ns[n].online, ns[n].assigned, ns[n].scanning, ns[n].ok,
+                  ns[n].errors, ns[n].last_ok_ms ? (int32_t)(now - ns[n].last_ok_ms) : -1);
+    unsigned recov, boot_ms;
+    node_link_bus_info(&recov, &boot_ms);
+    reply_add("],\"bus\":{\"recoveries\":%u,\"boot_wait_ms\":%u},\"reset\":\"%s\",\"uptime_s\":%u", recov, boot_ms, reset_name(),
+              (unsigned)(now / 1000));
+}
+
 static void send_gate(void) {
     gate_race_t rc;
     gate_get_race(&rc);
-    reply_add("GATE {\"id\":%u,\"min_lap_ms\":%u,\"metric\":\"%s\",\"rev\":%u,\"race\":{\"laps\":%u,\"holeshot\":%u,\"countdown\":%u},\"pilots\":[",
-              gate_id(), (unsigned)gate_min_lap_ms(), gate_metric_is_snr() ? "snr" : "rssi", gate_meta_rev(), rc.laps,
+    reply_add("GATE {\"id\":%u,\"role\":%u,\"min_lap_ms\":%u,\"metric\":\"%s\",\"rev\":%u,\"race\":{\"laps\":%u,\"holeshot\":%u,\"countdown\":%u},",
+              gate_id(), node_link_role(), (unsigned)gate_min_lap_ms(), gate_metric_is_snr() ? "snr" : "rssi", gate_meta_rev(), rc.laps,
               (rc.flags & LL_SET_HOLESHOT) ? 1u : 0u, rc.countdown);
+    reply_nodes();
+    reply_add(",\"pilots\":[");
     gate_view_t v;
     gate_view(&v);
     for (unsigned n = 1; n <= GATE_SEATS; n++) {
@@ -325,8 +364,8 @@ static void send_gate(void) {
         gate_get_pilot(n, &c);
         char nm[LL_NAME_LEN + 1];
         gate_get_name(n, nm);
-        reply_add("%s{\"n\":%u,\"name\":\"%s\",\"freq\":%u,\"enter\":%u,\"exit\":%u,\"count\":%u}", n > 1 ? "," : "", n,
-                  nm, c.freq_mhz, c.enter_at, c.exit_at, v.count[n - 1]);
+        reply_add("%s{\"n\":%u,\"name\":\"%s\",\"freq\":%u,\"enter\":%u,\"exit\":%u,\"count\":%u,\"rx\":%u}", n > 1 ? "," : "", n,
+                  nm, c.freq_mhz, c.enter_at, c.exit_at, v.count[n - 1], gate_get_rx(n));
     }
     reply_add("]}\n");
     reply_send();
@@ -380,9 +419,69 @@ static bool handle_gate(char *line) {
         link_text("OK\n");
     } else if (!strcmp(line, "STREAM?")) {
         link_printf("STREAM %u\n", gate_io_stream_hz());
+    } else if (sscanf(line, "SIMPASS %" SCNu32 " %c", &n, &extra) == 1 && n >= 1 && n <= GATE_SEATS && gate_get_rx(n)) {
+        /* the pilot is scanned by a receiver node: the test pass starts there */
+        link_text(node_link_sim(gate_get_rx(n), n) ? "OK\n" : "ERR sim\n");
     } else if (sscanf(line, "SIMPASS %" SCNu32 " %c", &n, &extra) == 1 && n >= 1 && n <= GATE_SEATS) {
         gate_sim_pass(n);
         link_text("OK\n");
+    } else if (!strcmp(line, "NODES LINES")) {
+        node_link_lines();
+    } else if (!strcmp(line, "NODES SWAP")) {
+        node_link_swap();
+    } else if (!strcmp(line, "NODES SCAN")) {
+        node_link_scan();
+    } else if (!strcmp(line, "STACKS?")) {  /* bytes of stack never used, per task; and the heap */
+        static const char *const names[] = {"cmd", "link", "gate_io", "lora", "scan", "nodes", "node", "IDLE", "esp_timer", "sys_evt", "wifi"};
+        reply_add("STACKS {\"heap\":%u,\"largest\":%u,\"min_heap\":%u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
+                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT), (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT));
+        for (unsigned k = 0; k < sizeof(names) / sizeof(names[0]); k++) {
+            TaskHandle_t h = xTaskGetHandle(names[k]);
+            if (h) reply_add(",\"%s\":%u", names[k], (unsigned)uxTaskGetStackHighWaterMark(h));
+        }
+        reply_add("}\n");
+        reply_send();
+    } else if (!strcmp(line, "ROLE?")) {
+        if (!node_link_role()) {
+            link_printf("ROLE {\"role\":0,\"receiver\":1,\"reset\":\"%s\"}\n", reset_name());
+        } else {
+            const char *i2c;
+            bool task;
+            uint32_t rx, tx, bad;
+            node_link_node_status(&i2c, &task, &rx, &tx, &bad);
+            link_printf("ROLE {\"role\":%u,\"receiver\":%u,\"swapped\":%d,\"addr\":\"0x%02x\",\"i2c\":\"%s\",\"task\":%d,\"requests\":%" PRIu32
+                        ",\"reads\":%" PRIu32 ",\"refused\":%" PRIu32 ",\"heals\":%" PRIu32 ",\"reset\":\"%s\"}\n",
+                        node_link_role(), node_link_role() + 1u, node_link_node_swapped(), NW_ADDR_BASE + node_link_role(), i2c, task, rx, tx, bad,
+                        node_link_node_heals(), reset_name());
+        }
+    } else if (!strcmp(line, "NODES?")) {
+        reply_add("NODES {");
+        reply_nodes();
+        reply_add("}\n");
+        reply_send();
+    } else if (sscanf(line, "ROLE RECEIVER %" SCNu32 " %c", &a, &extra) >= 1 && a >= 1 && a <= GATE_MAX_NODES + 1) {
+        /* ROLE RECEIVER <1-5> [SWAP]: the numbers the pages show. Receiver 1 is the master (the
+         * gate's own radio), receivers 2..5 are nodes 1..4. */
+        uint8_t r = (uint8_t)(a - 1);
+        if (r && strstr(line, " SWAP")) r |= 0x80;
+        esp_err_t e = node_link_save_role(r);
+        if (e != ESP_OK) { link_printf("ERR role %s\n", esp_err_to_name(e)); return true; }
+        link_printf("OK restarting as receiver %u\n", (unsigned)a);
+        vTaskDelay(pdMS_TO_TICKS(200));
+        esp_restart();
+    } else if (!strcmp(line, "ROLE MASTER") || (sscanf(line, "ROLE NODE %" SCNu32 " %c", &a, &extra) >= 1 && a >= 1 && a <= GATE_MAX_NODES)) {
+        /* ROLE MASTER | ROLE NODE <1-4> [SWAP]: saved, then the board restarts into it. SWAP: this
+         * receiver's SDA is on D6 and SCL on D7. */
+        uint8_t r = strcmp(line, "ROLE MASTER") ? (uint8_t)a : 0;
+        if (r && strstr(line, " SWAP")) r |= 0x80;
+        esp_err_t e = node_link_save_role(r);
+        if (e != ESP_OK) { link_printf("ERR role %s\n", esp_err_to_name(e)); return true; }
+        link_printf("OK restarting as %s %u%s\n", r ? "node" : "master", r & 0x7F, (r & 0x80) ? " (SDA D6, SCL D7)" : "");
+        vTaskDelay(pdMS_TO_TICKS(200));
+        esp_restart();
+    } else if (sscanf(line, "RX %" SCNu32 " %" SCNu32 " %c", &n, &a, &extra) == 2) {
+        /* RX <pilot 1-8> <receiver 0-4>: 0 = this board. */
+        link_text(gate_set_rx(n, (uint8_t)a) ? "OK\n" : "ERR rx\n");
     } else if (!strcmp(line, "LORA?")) {
         lora_stats_t st;
         lora_link_stats(&st);
@@ -406,6 +505,8 @@ static bool handle_gate(char *line) {
         link_text("OK\n");
     } else if (!strcmp(line, "LORA DIAG")) {
         lora_link_diag();
+    } else if (!strcmp(line, "LORA RSSI")) {
+        lora_link_rssi();
     } else if (!strcmp(line, "LORA PING")) {
         lora_link_request_status();
         link_text("OK\n");

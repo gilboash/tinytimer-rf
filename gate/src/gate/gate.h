@@ -10,6 +10,7 @@
 #include "lap_link.h"
 
 #define GATE_SEATS PROFILE_MAX_CHANNELS
+#define GATE_MAX_NODES 4  /* receiver nodes on the I2C bus (node_wire.h) */
 
 typedef struct {
     uint8_t pilot;      /* 1..8 */
@@ -76,6 +77,18 @@ void gate_view(gate_view_t *v);
 typedef struct { uint8_t lo[GATE_SEATS], avg[GATE_SEATS], hi[GATE_SEATS]; } gate_cal_t;
 void gate_cal_start(void);
 void gate_cal_finish(gate_cal_t *out);
+
+/* Receivers (node_wire.h). Every pilot is scanned by one receiver: 0 = this board, 1..4 = a
+ * receiver node on the I2C bus. The master keeps the assignment with the other settings. */
+uint8_t gate_get_rx(unsigned pilot);
+bool gate_set_rx(unsigned pilot, uint8_t rx);
+/* Master: a remote pilot's levels from one poll (on = its node answered and scans it), and a
+ * pass it detected, already on this board's clock (seat is 0-based). */
+void gate_remote_levels(unsigned seat, uint8_t level, uint8_t hold, bool crossing, bool on);
+void gate_remote_pass(unsigned seat, uint32_t pass_ms, uint8_t peak);
+/* This board is a receiver node: forget the saved pilots (the master sends them) and never save. */
+void gate_set_node_mode(void);
+bool gate_is_node(void);
 
 /* Debug: inject a pass for a pilot as if it had been detected now. */
 void gate_sim_pass(unsigned pilot);
