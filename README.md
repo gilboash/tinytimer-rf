@@ -3,7 +3,7 @@
 <img src="web/breaking_carbon.jpg" alt="Breaking Carbon" height="80">
 
 **Analog FPV lap timing for up to 8 pilots, with a gate you can grow.**
-The **gate** listens to the pilots' 5.8 GHz video channels: one XIAO ESP32-C5 does it alone, or add up to four more
+The **gate** listens to the pilots' 5.8 GHz video channels: one XIAO ESP32-C5 does it alone, or add up to three more
 C5 **receivers** on a small I2C hub so every pilot is sampled more often. A tiny **base** station receives the laps over
 LoRa and turns itself into a WiFi hotspot, and any phone that joins gets the race page. No laptop, no wiring to the track.
 
@@ -33,7 +33,7 @@ antenna) next to the base.*
 
 | Piece | What it does |
 |---|---|
-| **Gate unit** | One box with up to five C5 boards on a shared I2C hub. The **master** (receiver 1: XIAO ESP32-C5 + Wio-SX1262) owns the LoRa link, the pilot names, channels, thresholds and race options in its own flash, and the pass logic. The **receivers** (receivers 2 to 5, plain XIAO ESP32-C5s) each scan only the pilots they are given and report their levels to the master over I2C. A gate with the master alone works too. One 5 V power bank on the master's USB-C powers all of it. |
+| **Gate unit** | One box with up to four C5 boards on a shared I2C hub. The **master** (receiver 1: XIAO ESP32-C5 + Wio-SX1262) owns the LoRa link, the pilot names, channels, thresholds and race options in its own flash, and the pass logic. The **receivers** (receivers 2 to 4, plain XIAO ESP32-C5s) each scan only the pilots they are given and report their levels to the master over I2C. A gate with the master alone works too. One 5 V power bank on the master's USB-C powers all of it. |
 | **Receivers** | The C5's WiFi radio used as a software-defined receiver. One C5 visits all 8 video channels about 50 times a second each; split the pilots over several and every pilot is sampled several times more often. Each pilot is scanned by exactly one receiver, chosen on the pages. |
 | **Base** (XIAO ESP32-S3 + Wio-SX1262) | Receives and acknowledges the gate's packets, runs the race (laps, hole shot, standings), and serves the web pages from its flash over its own open WiFi network **`tinytimer_breaking`**. A captive portal opens the page when a phone joins. To the base the whole gate unit is still one gate with 8 pilots. |
 | **Phones** | Join the hotspot and use the race page. Voice call-outs, lap beeps and the round history run in the phone's browser. |
@@ -52,9 +52,9 @@ fewer C5s and no hub for a single-C5 gate.
 
 | Qty | Part | Used for | Notes |
 |---:|---|---|---|
-| 1 to 5 (4 in the case) | **Seeed Studio XIAO ESP32-C5** | the master and the receivers | The 5 GHz capable one. It has **B** (boot) and **R** (reset) buttons and a USB-C port. One is the master, the rest are receivers; they all run the same firmware. |
+| 1 to 4 | **Seeed Studio XIAO ESP32-C5** | the master and the receivers | The 5 GHz capable one. It has **B** (boot) and **R** (reset) buttons and a USB-C port. One is the master, the rest are receivers; they all run the same firmware. |
 | 1 | **Seeed Wio-SX1262 for XIAO** (LoRa module, V1.0), the model to use for the master. Listed as *"Seeed Wio-SX1262 for XIAO Series (XIAO NRF52840 / XIAO ESP32S3) 868MHz LoRa Module 915MHz, Semtech SX1262 chip 862-930MHz"* | master | The loose module with a pin row on each side underneath and a socket row on top for the C5 to plug into (see the photos and [the straight stack](#the-gate-receiver-1-the-master)). It came with an S3 kit originally, but it is the same board and works with the C5. 868 MHz / 915 MHz versions exist; the firmware runs 868.1 MHz (EU) or 915 MHz (US), chosen on the pages. About US $9 from AliExpress (price seen 2026-12-06; the listing was sold out that day, so look for the same name from Seeed or another shop). |
-| 1 | **STEMMA QT / Qwiic 5-port hub** (e.g. Adafruit 5625; the AliExpress *"5-Port Passive Hub Board with JST SH 1 Connector, Qwiic / Stemma QT"* at about US $4 is the same design) | the I2C bus | All five ports are wired in parallel; 25.6 × 17.8 mm with a mounting hole in each corner, which the [case](case/README.md) uses. Only for a gate with receivers. |
+| 1 | **STEMMA QT / Qwiic 5-port hub** (e.g. Adafruit 5625; the AliExpress *"5-Port Passive Hub Board with JST SH 1 Connector, Qwiic / Stemma QT"* at about US $4 is the same design) | the I2C bus | All five ports are wired in parallel (four are used); 25.6 × 17.8 mm with a mounting hole in each corner, which the [case](case/README.md) uses. Only for a gate with receivers. |
 | 1 per C5 (4 for the master and 3 receivers) | **JST-SH 1.0 mm 4-pin cable**, 28 AWG, 10 cm (e.g. *"10PCS spacing 1.0mm wire cable connector SH1.0 JST 2/3/4/5/6/7/8/9/10 pin, double connect terminal plug"*, choose **4P, 10 CM**, about US $1.2 for 10) | hub to each C5 | A plug on each end: plug one end into the hub, cut the other off and solder the four wires to the board. |
 | 1 | **Seeed XIAO ESP32-S3 with Wio-SX1262** (the kit) | base | The kit includes the S3 and its LoRa module as a matched pair. |
 | 2 | **860–930 MHz antenna with U.FL lead** | one per LoRa module | The small flexible Seeed antenna ("A-03") that ships with the modules is what the photos show. |
@@ -171,7 +171,7 @@ Every C5 other than the master is a **receiver**. They all hang on one STEMMA QT
 nothing else (their own 5.8 GHz antenna scans the pilots). Flash and set up each board **before** you wire it to the
 hub, see [Flashing](#flashing).
 
-<img src="docs/images/receivers-wiring.svg" alt="The gate (receiver 1) and up to four more receivers on a STEMMA QT hub: GND, 5 V, SDA and SCL to every board" width="100%">
+<img src="docs/images/receivers-wiring.svg" alt="The gate (receiver 1) and up to three more receivers on a STEMMA QT hub: GND, 5 V, SDA and SCL to every board" width="100%">
 
 | Hub wire | Every board (the master and each receiver) |
 |---|---|

@@ -22,11 +22,10 @@
   <text class="s" x="54" y="242">STEMMA QT hub: I2C (SDA, SCL) + 5 V + GND</text>
   <!-- receivers -->
   <g>
-    <path d="M90 252 L90 270 M200 252 L200 270 M310 252 L310 270 M420 252 L420 270" stroke="#2a78d6" stroke-width="2.5" fill="none"/>
-    <rect class="r" x="40" y="270" width="100" height="62"/><text class="rh" x="50" y="292">Receiver 2</text><text class="rt" x="50" y="309">C5, scans</text><text class="rt" x="50" y="323">its pilots</text>
-    <rect class="r" x="150" y="270" width="100" height="62"/><text class="rh" x="160" y="292">Receiver 3</text><text class="rt" x="160" y="309">C5, scans</text><text class="rt" x="160" y="323">its pilots</text>
-    <rect class="r" x="260" y="270" width="100" height="62"/><text class="rh" x="270" y="292">Receiver 4</text><text class="rt" x="270" y="309">C5, scans</text><text class="rt" x="270" y="323">its pilots</text>
-    <rect x="370" y="270" width="100" height="62" rx="8" fill="#f2f2ef" stroke="#9a9a94" stroke-width="1.5" stroke-dasharray="5 4"/><text class="rh" x="380" y="292" fill="#666">Receiver 5</text><text class="rt" x="380" y="309">optional,</text><text class="rt" x="380" y="323">the 5th C5</text>
+    <path d="M108 252 L108 270 M255 252 L255 270 M402 252 L402 270" stroke="#2a78d6" stroke-width="2.5" fill="none"/>
+    <rect class="r" x="40" y="270" width="136" height="62"/><text class="rh" x="54" y="292">Receiver 2</text><text class="rt" x="54" y="309">C5, scans</text><text class="rt" x="54" y="323">its pilots</text>
+    <rect class="r" x="187" y="270" width="136" height="62"/><text class="rh" x="197" y="292">Receiver 3</text><text class="rt" x="197" y="309">C5, scans</text><text class="rt" x="197" y="323">its pilots</text>
+    <rect class="r" x="334" y="270" width="136" height="62"/><text class="rh" x="344" y="292">Receiver 4</text><text class="rt" x="344" y="309">C5, scans</text><text class="rt" x="344" y="323">its pilots</text>
   </g>
   <text class="t" x="40" y="355" font-size="12" fill="#555">each pilot is scanned by one receiver, set on the pages</text>
   <!-- lora -->
