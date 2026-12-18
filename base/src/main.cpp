@@ -210,8 +210,8 @@ static void pollRadio() {
         else if (buf[0] == LL_MAGIC_CALRES && len == sizeof(ll_cal_res_t)) {
             ll_cal_res_t r;
             memcpy(&r, buf, sizeof(r));
-            app_rx_cal(r.gate_id, r.kind, r.lo, r.avg, r.hi);
-            Serial.printf("{\"ev\":\"cal\",\"gate\":%u,\"kind\":%u", r.gate_id, r.kind);
+            app_rx_cal(r.gate_id, r.kind, r.seq, r.lo, r.avg, r.hi);
+            Serial.printf("{\"ev\":\"cal\",\"gate\":%u,\"kind\":%u,\"seq\":%u", r.gate_id, r.kind, r.seq);
             const uint8_t *arr[3] = {r.lo, r.avg, r.hi};
             const char *nm[3] = {"lo", "avg", "hi"};
             for (int k = 0; k < 3; k++) {
@@ -373,13 +373,13 @@ void radio_request_sync(uint8_t gate) {
     psync.next = millis();
 }
 
-void radio_send_cal(uint8_t gate, uint8_t kind, uint8_t secs) {
+void radio_send_cal(uint8_t gate, uint8_t kind, uint8_t secs, uint16_t seq) {
     pcal.used = true;
     pcal.req = {};
     pcal.req.magic = LL_MAGIC_CAL;
     pcal.req.version = LL_VERSION;
     pcal.req.gate_id = gate;
-    pcal.req.seq = ++cfgSeq;
+    pcal.req.seq = seq;
     pcal.req.kind = kind;
     pcal.req.secs = secs;
     pcal.tries = 0;
@@ -586,7 +586,7 @@ static void handleLine(String &l) {
     if (sscanf(l.c_str(), "CAL %7s %u", kindw, &secs) >= 1 && (!strcmp(kindw, "noise") || !strcmp(kindw, "peak") || !strcmp(kindw, "auto"))) {
         bool fly = !strcmp(kindw, "auto");
         unsigned max_s = fly ? 30 : 10;
-        radio_send_cal(0xFF, fly ? LL_CAL_AUTO : !strcmp(kindw, "peak") ? LL_CAL_PEAK : LL_CAL_NOISE, secs < 1 ? 1 : secs > max_s ? max_s : secs);
+        radio_send_cal(0xFF, fly ? LL_CAL_AUTO : !strcmp(kindw, "peak") ? LL_CAL_PEAK : LL_CAL_NOISE, secs < 1 ? 1 : secs > max_s ? max_s : secs, ++cfgSeq);
         return;
     }
     char gate[8];

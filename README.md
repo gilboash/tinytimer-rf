@@ -500,9 +500,10 @@ quads off *Measure noise*, with a quad in the gate *Measure peak*, then *Fill su
 35 % of the way from noise to peak.
 
 **Fly-by auto** (Base station page) does it in one press, after Chorus32's threshold setup: every scanned pilot flies
-through the gate once within 30 s. The gate takes the lowest level before the pass as noise and the top of the
-pass as peak (the pass is over once the level falls halfway back), the page works out enter and exit with the
-same 60 % / 35 % formula and sends them. A pilot whose pass was not seen is listed as such and keeps its
+through the gate once within 30 s. The gate takes the top of the noise while waiting (the highest level that stayed
+below the rise gate) as noise, and the top of the pass as peak. A pass starts after 3 samples in a row at least
+2 dB above that noise and is over after 3 samples in a row below halfway back; a rise under 4 dB is treated as noise.
+The page works out enter and exit from those two with the same 60 % / 35 % formula as the manual flow and sends them. A pilot whose pass was not seen is listed as such and keeps its
 thresholds. The gate answers early once every scanned pilot has flown.
 
 ## Where settings live

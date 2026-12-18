@@ -8,28 +8,38 @@ static int fails;
 static cal_state_t feed(cal_auto_t *s, const int *v, int n) { cal_state_t r = s->state; for (int i = 0; i < n; i++) r = cal_auto_step(s, (uint8_t)v[i]); return r; }
 int main(void) {
   cal_auto_t s;
-  { /* clean floor, rise, fall */
-    int v[] = {10, 9, 10, 11, 30, 60, 90, 60, 30, 10};
-    cal_auto_init(&s, 10); CHECK(feed(&s, v, 10) == CAL_DONE); CHECK(s.floor == 9); CHECK(s.peak == 90); }
-  { /* spike below the rise gate is ignored */
-    int v[] = {10, 10, 17, 10, 10}; /* 17 < 10 + 8 */
-    cal_auto_init(&s, 10); CHECK(feed(&s, v, 5) == CAL_WAIT_RISE); CHECK(s.floor == 10); }
+  { /* clean noise, sustained rise, fall */
+    int v[] = {10, 9, 10, 11, 30, 60, 90, 60, 30, 10, 10, 10};
+    cal_auto_init(&s, 10); CHECK(feed(&s, v, 12) == CAL_DONE); CHECK(s.noise == 11); CHECK(s.peak == 90); }
+  { /* single above-gate samples (1, 9, 1 ...) are noise: no rise, no finish */
+    cal_auto_init(&s, 1);
+    for (int i = 0; i < 200; i++) cal_auto_step(&s, (uint8_t)(i % 2 ? 9 : 1));
+    CHECK(s.state == CAL_WAIT_RISE); }
+  { /* two in a row is still not enough */
+    int v[] = {1, 20, 20, 1, 1}; cal_auto_init(&s, 1); CHECK(feed(&s, v, 5) == CAL_WAIT_RISE); CHECK(s.noise == 1); }
   { /* never rises */
     cal_auto_init(&s, 20); for (int i = 0; i < 1000; i++) cal_auto_step(&s, (uint8_t)(20 + rand() % 4));
     CHECK(s.state == CAL_WAIT_RISE); }
-  { /* slow drift down of the floor, then a pass: floor follows the drift */
-    cal_auto_init(&s, 40); for (int i = 0; i < 30; i++) cal_auto_step(&s, (uint8_t)(40 - i)); /* ends at 11 */
-    CHECK(s.state == CAL_WAIT_RISE && s.floor == 11);
-    int v[] = {60, 80, 50, 20}; CHECK(feed(&s, v, 4) == CAL_DONE); CHECK(s.floor == 11 && s.peak == 80); }
-  { /* slow drift up never trips the gate when each step is small, but the floor stays at the minimum */
-    cal_auto_init(&s, 10); for (int i = 0; i < 7; i++) cal_auto_step(&s, (uint8_t)(10 + i));
-    CHECK(s.state == CAL_WAIT_RISE && s.floor == 10); }
-  { /* plateau then fall: stays PASSING on the plateau, dip above half does not end it */
-    int v[] = {10, 50, 100, 100, 100, 70, 100, 100, 54}; /* half of 10..100 = 55 */
+  { /* lo is the top of the noise below the gate, not the minimum */
+    int v[] = {10, 4, 15, 12, 4}; cal_auto_init(&s, 10); feed(&s, v, 5); CHECK(s.noise == 15); }
+  { /* transient dip during the pass does not end it; a sustained fall does */
+    int v[] = {10, 60, 80, 100, 20, 90, 100, 20, 20}; /* half of 10..100 = 55 */
     cal_auto_init(&s, 10); CHECK(feed(&s, v, 8) == CAL_PASSING); CHECK(s.peak == 100);
-    CHECK(feed(&s, v + 8, 1) == CAL_DONE); }
+    CHECK(feed(&s, v + 8, 1) == CAL_PASSING);
+    int w[] = {20, 20}; CHECK(feed(&s, w, 2) == CAL_DONE); }
+  { /* span under 4 dB: back to waiting, noise takes the peak */
+    int v[] = {10, 20, 22, 20, 10, 10, 10}; cal_auto_init(&s, 10);
+    CHECK(feed(&s, v, 7) == CAL_WAIT_RISE); CHECK(s.noise == 22); }
+  { /* a real pass afterwards is still found */
+    int v[] = {60, 80, 90, 80, 30, 30, 30}; CHECK(feed(&s, v, 7) == CAL_DONE); CHECK(s.noise == 22 && s.peak == 90); }
   { /* DONE is final */
-    int v[] = {10, 50, 10, 200}; cal_auto_init(&s, 10); feed(&s, v, 4); CHECK(s.state == CAL_DONE && s.peak == 50); }
+    int v[] = {10, 50, 50, 50, 10, 10, 10, 200, 200, 200}; cal_auto_init(&s, 10); feed(&s, v, 10);
+    CHECK(s.state == CAL_DONE && s.peak == 50); }
+  { /* successive runs: init resets everything */
+    int v[] = {10, 50, 50, 50, 10, 10, 10}; cal_auto_init(&s, 10); feed(&s, v, 7); CHECK(s.state == CAL_DONE);
+    cal_auto_init(&s, 30); CHECK(s.state == CAL_WAIT_RISE && s.noise == 30 && s.peak == 30 && s.n == 0); }
+  { /* extreme codes do not overflow */
+    int v[] = {250, 255, 255, 255, 5, 5, 5}; cal_auto_init(&s, 0); CHECK(feed(&s, v, 7) == CAL_DONE); CHECK(s.peak == 255); }
   printf(fails ? "%d FAILED\n" : "all ok\n", fails);
   return fails != 0;
 }

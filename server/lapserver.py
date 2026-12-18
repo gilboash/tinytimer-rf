@@ -372,7 +372,7 @@ class App:
                 "dbfs": [None if v == 0 else round(level_to_dbfs(max(v, h)), 2) for v, h in zip(lv, hold)]}})
         elif ev == "cal":
             kind = {1: "peak", 2: "auto"}.get(d.get("kind"), "noise")
-            self.cal[kind] = {"kind": kind, "gate": d.get("gate"), "t": now, "lo": d["lo"], "avg": d["avg"], "hi": d["hi"]}
+            self.cal[kind] = {"kind": kind, "gate": d.get("gate"), "seq": d.get("seq"), "t": now, "lo": d["lo"], "avg": d["avg"], "hi": d["hi"]}
             self.hub.publish({"type": "cal", "d": self.cal[kind]})
         elif ev == "bad":
             bs["bad"] += 1

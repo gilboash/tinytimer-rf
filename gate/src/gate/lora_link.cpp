@@ -433,7 +433,7 @@ static void handle_rx() {
         } else if (buf[0] == LL_MAGIC_CAL && len == sizeof(ll_cal_req_t) && buf[1] == LL_VERSION) {
             ll_cal_req_t q;
             memcpy(&q, buf, sizeof(q));
-            if ((q.gate_id == gate_id() || q.gate_id == 0xFF) && !cal_active) {
+            if ((q.gate_id == gate_id() || q.gate_id == 0xFF) && !cal_active && q.kind <= LL_CAL_AUTO && q.seq != cal_seq) {  /* the base repeats a request */
                 gate_cal_start(q.kind == LL_CAL_AUTO);
                 cal_active = true;
                 cal_seq = q.seq;

@@ -140,9 +140,9 @@ static void clip_name(char *dst, const char *src) {
 
 struct LiveReq { uint8_t gate, secs; };
 static std::vector<LiveReq> live_q;
-struct CalReq { uint8_t gate, kind, secs; };
+struct CalReq { uint8_t gate, kind, secs; uint16_t seq; };
 static std::vector<CalReq> cal_q;
-struct CalRes { bool have = false; double t = 0; uint8_t gate = 0, lo[8], avg[8], hi[8]; };
+struct CalRes { bool have = false; double t = 0; uint16_t seq = 0; uint8_t gate = 0, lo[8], avg[8], hi[8]; };
 static CalRes cal_res[3];
 static void cal_to_json(JsonObject o, const CalRes &c, int kind);
 
@@ -701,6 +701,7 @@ void app_rx_live(uint8_t gate, const uint8_t level[8], const uint8_t hold[8], ui
 static void cal_to_json(JsonObject o, const CalRes &c, int kind) {
     o["kind"] = kind == LL_CAL_NOISE ? "noise" : kind == LL_CAL_PEAK ? "peak" : "auto";
     o["gate"] = c.gate;
+    o["seq"] = c.seq;
     o["t"] = c.t;
     JsonArray lo = o["lo"].to<JsonArray>(), avg = o["avg"].to<JsonArray>(), hi = o["hi"].to<JsonArray>();
     for (int i = 0; i < 8; i++) {
@@ -710,13 +711,14 @@ static void cal_to_json(JsonObject o, const CalRes &c, int kind) {
     }
 }
 
-void app_rx_cal(uint8_t gate, uint8_t kind, const uint8_t lo[8], const uint8_t avg[8], const uint8_t hi[8]) {
+void app_rx_cal(uint8_t gate, uint8_t kind, uint16_t seq, const uint8_t lo[8], const uint8_t avg[8], const uint8_t hi[8]) {
     Lock l;
     if (kind > LL_CAL_AUTO) return;
     CalRes &c = cal_res[kind];
     c.have = true;
     c.t = mono();
     c.gate = gate;
+    c.seq = seq;
     memcpy(c.lo, lo, 8);
     memcpy(c.avg, avg, 8);
     memcpy(c.hi, hi, 8);
@@ -796,7 +798,7 @@ void app_loop() {
         if (!live_q.empty()) { lreq = live_q.front(); live_q.erase(live_q.begin()); have_live = true; }
     }
     if (have_live) radio_send_live(lreq.gate, lreq.secs);
-    if (have_cal) radio_send_cal(creq.gate, creq.kind, creq.secs);
+    if (have_cal) radio_send_cal(creq.gate, creq.kind, creq.secs, creq.seq);
     uint8_t rxmap[8];
     bool have_rxmap = false;
     {
@@ -947,10 +949,12 @@ int app_post(const String &path, JsonDocument &body, String &resp) {
         String kind = body["kind"] | "noise";
         bool fly = kind == "auto";
         int secs = constrain(body["secs"] | (fly ? 30 : 4), 1, fly ? 30 : 10);
+        static uint16_t cal_seq = esp_random();  // random start: the gate ignores a seq it already ran
+        uint16_t seq = ++cal_seq;
         uint8_t k = fly ? LL_CAL_AUTO : kind == "peak" ? LL_CAL_PEAK : LL_CAL_NOISE;
-        if (cal_q.size() < 4) cal_q.push_back({gate_id(), k, (uint8_t)secs});
+        if (cal_q.size() < 4) cal_q.push_back({gate_id(), k, (uint8_t)secs, seq});
         app_term("tx:base", fly ? "calibrate: fly-by auto" : kind == "peak" ? "calibrate: measure peak" : "calibrate: measure noise");
-        resp = "{\"ok\":true,\"secs\":" + String(secs) + "}";
+        resp = "{\"ok\":true,\"secs\":" + String(secs) + ",\"seq\":" + String(seq) + "}";
     } else if (path == "/api/gate/live") {
         int secs = constrain(body["secs"] | 60, 0, 60);
         if (live_q.size() < 4) live_q.push_back({gate_id(), (uint8_t)secs});

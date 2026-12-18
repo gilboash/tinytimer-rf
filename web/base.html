@@ -251,12 +251,14 @@ function cal(kind, btn) {
   post('/api/gate/cal', { kind, secs: 4 });
   setTimeout(() => { btn.disabled = false; btn.textContent = t; }, 8000);
 }
-let autoWait = 0;
-$('#calAuto').onclick = e => {
-  const b = e.target; b.disabled = true; autoWait = Date.now();
-  post('/api/gate/cal', { kind: 'auto', secs: 30 });
+let autoReq = null;  // the fly-by run waiting for its result: { seq (undefined: the Mac server does not say), timer }
+$('#calAuto').onclick = async e => {
+  const b = e.target; b.disabled = true; clearTimeout(autoReq && autoReq.timer);
+  const a = autoReq = { timer: setTimeout(() => { if (autoReq === a) { autoReq = null; b.disabled = false; $('#calAutoMsg').textContent = 'no answer from the gate'; } }, 36000) };
   $('#calAutoMsg').textContent = 'Fly each pilot through the gate once… (up to 30 s)';
-  setTimeout(() => { b.disabled = false; if (autoWait) { autoWait = 0; $('#calAutoMsg').textContent = 'no answer from the gate'; } }, 36000);
+  const r = await post('/api/gate/cal', { kind: 'auto', secs: 30 });
+  if (autoReq !== a) return;  // the result came before the reply
+  if (r && r.error) { clearTimeout(a.timer); autoReq = null; b.disabled = false; $('#calAutoMsg').textContent = r.error; } else a.seq = r && r.seq;
 };
 async function autoApply(c) {
   const ok = [], none = [];
@@ -404,7 +406,7 @@ onMsg(m => {
   else if (m.type === 'link') charts();
   else if (m.type === 'levels' && m.d.live) { liveLast = Date.now(); lbuf.push([Date.now() / 1000, m.d.l.map((v, i) => Math.max(v, m.d.h ? m.d.h[i] : 0))]); if (lbuf.length > 400) lbuf.splice(0, 100); liveUi(); liveDraw(); }
   else if (m.type === 'cfg') { prows(); liveDraw(); }
-  else if (m.type === 'cal') { calReady(); prows(); if (m.d.kind === 'auto' && autoWait) { autoWait = 0; $('#calAuto').disabled = false; autoApply(m.d); } }
+  else if (m.type === 'cal') { calReady(); prows(); if (m.d.kind === 'auto' && autoReq && (autoReq.seq == null || autoReq.seq === m.d.seq)) { clearTimeout(autoReq.timer); autoReq = null; $('#calAuto').disabled = false; autoApply(m.d); } }
 });
 setInterval(() => { liveUi(); render(); charts(); document.querySelectorAll('.u2').forEach(e => e.textContent = levelShort()); }, 1000);
 </script>

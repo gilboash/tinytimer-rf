@@ -77,7 +77,7 @@ void gate_view(gate_view_t *v);
 typedef struct { uint8_t lo[GATE_SEATS], avg[GATE_SEATS], hi[GATE_SEATS]; } gate_cal_t;
 void gate_cal_start(bool fly_by);
 void gate_cal_finish(gate_cal_t *out);
-/* Fly-by mode: true once every scanned seat has seen its pass (avg = 1, lo/hi = floor/peak). */
+/* Fly-by mode: true once every scanned seat has seen its pass (avg = 1, lo/hi = noise/peak). */
 bool gate_cal_auto_done(void);
 
 /* Receivers (node_wire.h). Every pilot is scanned by one receiver: 0 = this board, 1..4 = a

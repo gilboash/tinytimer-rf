@@ -17,8 +17,9 @@
 #pragma once
 #include <stdint.h>
 
-#define LL_VERSION       3   /* 2: every frame starts with the network byte (see Pairing);
-                              * 3: receivers per pilot (RXMAP, SYNC.rx, STATUS.nodes) */
+#define LL_VERSION       4   /* 2: every frame starts with the network byte (see Pairing);
+                              * 3: receivers per pilot (RXMAP, SYNC.rx, STATUS.nodes);
+                              * 4: cal kind AUTO (2) */
 #define LL_MAX_PILOTS    8
 
 /* Pairing. Every LoRa frame is one network byte followed by one of the packets below, and a
@@ -261,7 +262,7 @@ typedef struct {
 
 #define LL_CAL_NOISE 0
 #define LL_CAL_PEAK  1
-/* Fly-by: per pilot the gate waits for one pass and answers lo = noise floor before it,
+/* Fly-by: per pilot the gate waits for one pass and answers lo = the top of the noise before it,
  * hi = peak of the pass, avg = 1 if the pass was seen to the end, 0 if not (no pass, or
  * the window ran out first: lo/hi are then only what was seen). Replies early once every
  * scanned pilot is done. */

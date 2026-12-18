@@ -281,6 +281,7 @@ void gate_cal_start(bool fly_by) {
         seat[j].cal_lo = 255;
         seat[j].cal_hi = 0;
         seat[j].cal_sum = seat[j].cal_n = 0;
+        seat[j].cal_fb.state = CAL_WAIT_RISE; /* cal_feed re-inits it on the first sample */
     }
     cal_on = true;
     portEXIT_CRITICAL(&mux);
@@ -292,9 +293,9 @@ void gate_cal_finish(gate_cal_t *out) {
     for (unsigned j = 0; j < GATE_SEATS; j++) {
         bool any = seat[j].cal_n > 0;
         if (cal_fly) {
-            out->lo[j] = any ? seat[j].cal_fb.floor : 0;
+            out->lo[j] = any ? seat[j].cal_fb.noise : 0;
             out->hi[j] = any ? seat[j].cal_fb.peak : 0;
-            out->avg[j] = seat[j].cal_fb.state == CAL_DONE; /* only set for a seat that fed */
+            out->avg[j] = any && seat[j].cal_fb.state == CAL_DONE; /* only set for a seat that fed */
             continue;
         }
         out->lo[j] = any ? seat[j].cal_lo : 0;
