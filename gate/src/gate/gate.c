@@ -9,6 +9,7 @@
 #include "nvs.h"
 #include "gate.h"
 #include "lap.h"
+#include "cal.h"
 #include "radio.h"
 #include "frames.h"
 
@@ -35,6 +36,7 @@ static struct {
     uint8_t rp;          /* recent peak: the filtered level with a ~100 ms decay, for cross-seat comparison */
     uint8_t cal_lo, cal_hi; /* calibration window */
     uint32_t cal_sum, cal_n;
+    cal_auto_t cal_fb;      /* fly-by calibration */
     bool have_prev;
     uint32_t prev_pass_ms;
     lap_seat_t lap;
@@ -51,7 +53,7 @@ static QueueHandle_t passes;
 static char names[GATE_SEATS][LL_NAME_LEN + 1];
 static gate_race_t race_opts = {20, LL_SET_HOLESHOT, 0};
 static uint8_t meta_rev;
-static volatile bool cal_on;
+static volatile bool cal_on, cal_fly;
 static volatile uint32_t dirty_ms; /* time of the last unsaved change, 0 = saved */
 /* Raceband R1..R8: the channel plan until a pilot is set otherwise, so a gate that has
  * never been configured still scans all eight pilots when it is powered on its own. */
@@ -158,6 +160,13 @@ static void queue_pass(unsigned j, uint32_t pass_ms, uint8_t peak) {
     xQueueSend(passes, &p, 0); /* full: the oldest stays, newest is lost; LoRa task drains fast */
 }
 
+/* Under mux. One level into the seat's calibration window. */
+static IRAM_ATTR void cal_feed(unsigned j, uint8_t v) {
+    if (!cal_fly) return;
+    if (!seat[j].cal_n) cal_auto_init(&seat[j].cal_fb, v);
+    else cal_auto_step(&seat[j].cal_fb, v);
+}
+
 IRAM_ATTR void gate_feed(unsigned j, int64_t t_us, uint8_t level) {
     if (j >= GATE_SEATS) return;
     if (level < 1) level = 1;
@@ -176,6 +185,7 @@ IRAM_ATTR void gate_feed(unsigned j, int64_t t_us, uint8_t level) {
     }
     if (cal_on && seat[j].lap.valid) {
         uint8_t v = seat[j].lap.level;
+        cal_feed(j, v);
         if (v < seat[j].cal_lo) seat[j].cal_lo = v;
         if (v > seat[j].cal_hi) seat[j].cal_hi = v;
         seat[j].cal_sum += v;
@@ -206,6 +216,7 @@ void gate_remote_levels(unsigned j, uint8_t level, uint8_t hold, bool crossing, 
         uint8_t decay = seat[j].rp >> 2;  /* polls are ~50 ms apart: decay faster than per scan */
         seat[j].rp = hold >= seat[j].rp ? hold : (uint8_t)(seat[j].rp - (decay ? decay : 1));
         if (cal_on && level) {
+            cal_feed(j, level);
             if (level < seat[j].cal_lo) seat[j].cal_lo = level;
             if (hold > seat[j].cal_hi) seat[j].cal_hi = hold;
             seat[j].cal_sum += level;
@@ -263,8 +274,9 @@ void gate_set_node_mode(void) {
 
 bool gate_is_node(void) { return node_mode; }
 
-void gate_cal_start(void) {
+void gate_cal_start(bool fly_by) {
     portENTER_CRITICAL(&mux);
+    cal_fly = fly_by;
     for (unsigned j = 0; j < GATE_SEATS; j++) {
         seat[j].cal_lo = 255;
         seat[j].cal_hi = 0;
@@ -279,11 +291,29 @@ void gate_cal_finish(gate_cal_t *out) {
     cal_on = false;
     for (unsigned j = 0; j < GATE_SEATS; j++) {
         bool any = seat[j].cal_n > 0;
+        if (cal_fly) {
+            out->lo[j] = any ? seat[j].cal_fb.floor : 0;
+            out->hi[j] = any ? seat[j].cal_fb.peak : 0;
+            out->avg[j] = seat[j].cal_fb.state == CAL_DONE; /* only set for a seat that fed */
+            continue;
+        }
         out->lo[j] = any ? seat[j].cal_lo : 0;
         out->hi[j] = any ? seat[j].cal_hi : 0;
         out->avg[j] = any ? (uint8_t)(seat[j].cal_sum / seat[j].cal_n) : 0;
     }
     portEXIT_CRITICAL(&mux);
+}
+
+bool gate_cal_auto_done(void) {
+    bool any = false, all = true;
+    portENTER_CRITICAL(&mux);
+    for (unsigned j = 0; j < GATE_SEATS; j++) {
+        if (!seat[j].freq_mhz) continue;
+        any = true;
+        if (!seat[j].cal_n || seat[j].cal_fb.state != CAL_DONE) all = false;
+    }
+    portEXIT_CRITICAL(&mux);
+    return any && all;
 }
 
 void gate_sim_pass(unsigned pilot) {

@@ -434,11 +434,12 @@ static void handle_rx() {
             ll_cal_req_t q;
             memcpy(&q, buf, sizeof(q));
             if ((q.gate_id == gate_id() || q.gate_id == 0xFF) && !cal_active) {
-                gate_cal_start();
+                gate_cal_start(q.kind == LL_CAL_AUTO);
                 cal_active = true;
                 cal_seq = q.seq;
                 cal_kind = q.kind;
-                cal_end_ms = now_ms() + (uint32_t)(q.secs < 1 ? 1 : q.secs > 10 ? 10 : q.secs) * 1000;
+                unsigned max_s = q.kind == LL_CAL_AUTO ? 30 : 10;
+                cal_end_ms = now_ms() + (uint32_t)(q.secs < 1 ? 1 : q.secs > max_s ? max_s : q.secs) * 1000;
             }
         }
     }
@@ -600,7 +601,7 @@ static void lora_task(void *) {
             send_sync();
         }
         if (live_until_ms && (int32_t)(now - live_until_ms) >= 0) live_until_ms = 0;
-        if (cal_active && (int32_t)(now - cal_end_ms) >= 0) {
+        if (cal_active && ((int32_t)(now - cal_end_ms) >= 0 || (cal_kind == LL_CAL_AUTO && gate_cal_auto_done()))) {
             cal_active = false;
             send_cal_result();
         }

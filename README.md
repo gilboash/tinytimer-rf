@@ -499,6 +499,12 @@ is stamped in the middle of the peak. Defaults are enter 16 dB / exit 8 dB. Cali
 quads off *Measure noise*, with a quad in the gate *Measure peak*, then *Fill suggested thresholds* sets them 60 % and
 35 % of the way from noise to peak.
 
+**Fly-by auto** (Base station page) does it in one press, after Chorus32's threshold setup: every scanned pilot flies
+through the gate once within 30 s. The gate takes the lowest level before the pass as noise and the top of the
+pass as peak (the pass is over once the level falls halfway back), the page works out enter and exit with the
+same 60 % / 35 % formula and sends them. A pilot whose pass was not seen is listed as such and keeps its
+thresholds. The gate answers early once every scanned pilot has flown.
+
 ## Where settings live
 
 In the **master's flash**: pilot names (12 bytes each), channels, thresholds, target laps, countdown, the hole-shot

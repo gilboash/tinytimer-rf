@@ -141,7 +141,7 @@ static std::vector<LiveReq> live_q;
 struct CalReq { uint8_t gate, kind, secs; };
 static std::vector<CalReq> cal_q;
 struct CalRes { bool have = false; double t = 0; uint8_t gate = 0, lo[8], avg[8], hi[8]; };
-static CalRes cal_res[2];
+static CalRes cal_res[3];
 static void cal_to_json(JsonObject o, const CalRes &c, int kind);
 
 static double mono() { return esp_timer_get_time() / 1e6; }
@@ -395,6 +395,7 @@ String app_snapshot() {
     JsonObject cl = d["cal"].to<JsonObject>();
     if (cal_res[0].have) cal_to_json(cl["noise"].to<JsonObject>(), cal_res[0], 0);
     if (cal_res[1].have) cal_to_json(cl["peak"].to<JsonObject>(), cal_res[1], 1);
+    if (cal_res[2].have) cal_to_json(cl["auto"].to<JsonObject>(), cal_res[2], 2);
     d["now"] = mono();
     d["sim"] = false;
     d["local"] = true;
@@ -696,7 +697,7 @@ void app_rx_live(uint8_t gate, const uint8_t level[8], const uint8_t hold[8], ui
 }
 
 static void cal_to_json(JsonObject o, const CalRes &c, int kind) {
-    o["kind"] = kind == LL_CAL_NOISE ? "noise" : "peak";
+    o["kind"] = kind == LL_CAL_NOISE ? "noise" : kind == LL_CAL_PEAK ? "peak" : "auto";
     o["gate"] = c.gate;
     o["t"] = c.t;
     JsonArray lo = o["lo"].to<JsonArray>(), avg = o["avg"].to<JsonArray>(), hi = o["hi"].to<JsonArray>();
@@ -709,7 +710,7 @@ static void cal_to_json(JsonObject o, const CalRes &c, int kind) {
 
 void app_rx_cal(uint8_t gate, uint8_t kind, const uint8_t lo[8], const uint8_t avg[8], const uint8_t hi[8]) {
     Lock l;
-    if (kind > 1) return;
+    if (kind > LL_CAL_AUTO) return;
     CalRes &c = cal_res[kind];
     c.have = true;
     c.t = mono();
@@ -721,7 +722,7 @@ void app_rx_cal(uint8_t gate, uint8_t kind, const uint8_t lo[8], const uint8_t a
     d["type"] = "cal";
     cal_to_json(d["d"].to<JsonObject>(), c, kind);
     publish(d);
-    app_term("base", kind == LL_CAL_NOISE ? "calibration: noise levels received" : "calibration: peak levels received");
+    app_term("base", kind == LL_CAL_NOISE ? "calibration: noise levels received" : kind == LL_CAL_PEAK ? "calibration: peak levels received" : "calibration: fly-by result received");
 }
 
 void app_cfg_tx_result(bool ok) {
@@ -924,9 +925,11 @@ int app_post(const String &path, JsonDocument &body, String &resp) {
         return 409;
     } else if (path == "/api/gate/cal") {
         String kind = body["kind"] | "noise";
-        int secs = constrain(body["secs"] | 4, 1, 10);
-        if (cal_q.size() < 4) cal_q.push_back({gate_id(), (uint8_t)(kind == "peak" ? LL_CAL_PEAK : LL_CAL_NOISE), (uint8_t)secs});
-        app_term("tx:base", kind == "peak" ? "calibrate: measure peak" : "calibrate: measure noise");
+        bool fly = kind == "auto";
+        int secs = constrain(body["secs"] | (fly ? 30 : 4), 1, fly ? 30 : 10);
+        uint8_t k = fly ? LL_CAL_AUTO : kind == "peak" ? LL_CAL_PEAK : LL_CAL_NOISE;
+        if (cal_q.size() < 4) cal_q.push_back({gate_id(), k, (uint8_t)secs});
+        app_term("tx:base", fly ? "calibrate: fly-by auto" : kind == "peak" ? "calibrate: measure peak" : "calibrate: measure noise");
         resp = "{\"ok\":true,\"secs\":" + String(secs) + "}";
     } else if (path == "/api/gate/live") {
         int secs = constrain(body["secs"] | 60, 0, 60);

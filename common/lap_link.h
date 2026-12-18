@@ -135,8 +135,8 @@ typedef struct {
     uint8_t  version;
     uint8_t  gate_id;   /* 0xFF = every gate */
     uint16_t seq;
-    uint8_t  kind;      /* LL_CAL_NOISE or LL_CAL_PEAK (echoed in the result) */
-    uint8_t  secs;      /* 1..10 */
+    uint8_t  kind;      /* LL_CAL_NOISE, LL_CAL_PEAK or LL_CAL_AUTO (echoed in the result) */
+    uint8_t  secs;      /* 1..10, 1..30 for LL_CAL_AUTO */
 } ll_cal_req_t;
 
 typedef struct {
@@ -261,6 +261,11 @@ typedef struct {
 
 #define LL_CAL_NOISE 0
 #define LL_CAL_PEAK  1
+/* Fly-by: per pilot the gate waits for one pass and answers lo = noise floor before it,
+ * hi = peak of the pass, avg = 1 if the pass was seen to the end, 0 if not (no pass, or
+ * the window ran out first: lo/hi are then only what was seen). Replies early once every
+ * scanned pilot is done. */
+#define LL_CAL_AUTO  2
 
 #define LL_CFG_SAVE 0x01
 

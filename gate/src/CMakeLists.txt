@@ -12,6 +12,7 @@ set(sources
     "scan/planner.c"
     "scan/metrics.c"
     "scan/lap.c"
+    "scan/cal.c"
     "scan/scanner.c"
     "dsp/psd.c"
     "dsp/fft_eval.c")

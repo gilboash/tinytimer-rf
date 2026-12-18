@@ -60,10 +60,12 @@
       <button id="calNoise">1. Measure noise</button>
       <button id="calPeak">2. Measure peak</button>
       <button id="calApply" class="primary" disabled>3. Fill suggested thresholds</button>
+      <button id="calAuto" title="One press: every pilot flies through the gate once, thresholds are worked out and sent">Fly-by auto</button>
       <button id="sendAll">Send all to gate</button>
       <button id="saveGate" title="Also store the settings in the gate's flash so it boots into them">Save on gate flash</button>
       <span class="muted" id="cmsg"></span>
     </div>
+    <div class="muted" id="calAutoMsg" style="margin-top:6px"></div>
     <div class="help"><b>Noise:</b> quads off or far away, press, wait ~7 s. <b>Peak:</b> press, then hold a powered quad in the gate (or fly through) for about 4 s &mdash; do each pilot in turn, or all together if they fly at once. Suggested thresholds sit 35% / 60% of the way from noise to peak. Settings are sent over LoRa and retried until the gate confirms; “Gate has” shows what the gate last reported (a status every 15 s). Channel off = pilot not scanned.</div>
   </section>
 
@@ -249,6 +251,26 @@ function cal(kind, btn) {
   post('/api/gate/cal', { kind, secs: 4 });
   setTimeout(() => { btn.disabled = false; btn.textContent = t; }, 8000);
 }
+let autoWait = 0;
+$('#calAuto').onclick = e => {
+  const b = e.target; b.disabled = true; autoWait = Date.now();
+  post('/api/gate/cal', { kind: 'auto', secs: 30 });
+  $('#calAutoMsg').textContent = 'Fly each pilot through the gate once… (up to 30 s)';
+  setTimeout(() => { b.disabled = false; if (autoWait) { autoWait = 0; $('#calAutoMsg').textContent = 'no answer from the gate'; } }, 36000);
+};
+async function autoApply(c) {
+  const ok = [], none = [];
+  App.cfg.pilots.forEach(p => {
+    const floor = c.lo[p.n - 1], peak = c.hi[p.n - 1];
+    if (!p.enabled) return;
+    if (!c.avg[p.n - 1] || !floor || !peak) { none.push('P' + p.n); return; }
+    sugg[p.n] = [Math.round(floor + 0.6 * (peak - floor)), Math.round(floor + 0.35 * (peak - floor))];  // same formula as step 3
+    ok.push(p.n);
+  });
+  $('#calAutoMsg').textContent = `done for pilots ${ok.join(', ') || 'none'}` + (none.length ? `; no pass seen: ${none.join(', ')}` : '');
+  prows();
+  for (const tr of $('#prows').children) if (ok.includes(+tr.dataset.n)) await sendRow(tr);
+}
 $('#calNoise').onclick = e => cal('noise', e.target); $('#calPeak').onclick = e => cal('peak', e.target);
 function calReady() {
   const nz = App.cal && App.cal.noise, pk = App.cal && App.cal.peak;
@@ -382,7 +404,7 @@ onMsg(m => {
   else if (m.type === 'link') charts();
   else if (m.type === 'levels' && m.d.live) { liveLast = Date.now(); lbuf.push([Date.now() / 1000, m.d.l.map((v, i) => Math.max(v, m.d.h ? m.d.h[i] : 0))]); if (lbuf.length > 400) lbuf.splice(0, 100); liveUi(); liveDraw(); }
   else if (m.type === 'cfg') { prows(); liveDraw(); }
-  else if (m.type === 'cal') { calReady(); prows(); }
+  else if (m.type === 'cal') { calReady(); prows(); if (m.d.kind === 'auto' && autoWait) { autoWait = 0; $('#calAuto').disabled = false; autoApply(m.d); } }
 });
 setInterval(() => { liveUi(); render(); charts(); document.querySelectorAll('.u2').forEach(e => e.textContent = levelShort()); }, 1000);
 </script>
