@@ -25,6 +25,15 @@
     <div class="help"><b>Pair a gate:</b> press, then power on the gate (a gate that has never been paired joins by itself), or press <b>Accept pairing</b> on the gate's own page. Pair one set at a time. After pairing, this base and its gate only hear each other, so two sets can race at the same field. <b>Unpair</b> moves the gate and the base back to the open network. <b>Change region</b> moves both to the other band; the gate is moved first over LoRa, then the base follows when the gate confirms.</div>
   </section>
 
+  <section class="card c12" id="wifiCard" hidden>
+    <h2 style="margin:0">WiFi hotspot</h2>
+    <div class="row" style="margin-top:10px">
+      <label class="field">Channel<input id="wifiCh" type="number" min="1" max="13" step="1"></label>
+      <button id="wifiBtn" style="align-self:end">Set channel</button>
+    </div>
+    <div class="help">Channel 1 is needed for HDZero goggle lap display bridges. Phones reconnect after a change.</div>
+  </section>
+
   <section class="card c6">
     <div class="row" style="justify-content:space-between"><h2 style="margin:0">Signal strength at the base (dBm)</h2>
       <label class="check">Window <select id="win"><option value="120">2 min</option><option value="600" selected>10 min</option><option value="3600">1 h</option></select></label></div>
@@ -51,10 +60,12 @@
       <button id="calNoise">1. Measure noise</button>
       <button id="calPeak">2. Measure peak</button>
       <button id="calApply" class="primary" disabled>3. Fill suggested thresholds</button>
+      <button id="calAuto" title="One press: every pilot flies through the gate once, thresholds are worked out and sent">Fly-by auto</button>
       <button id="sendAll">Send all to gate</button>
       <button id="saveGate" title="Also store the settings in the gate's flash so it boots into them">Save on gate flash</button>
       <span class="muted" id="cmsg"></span>
     </div>
+    <div class="muted" id="calAutoMsg" style="margin-top:6px"></div>
     <div class="help"><b>Noise:</b> quads off or far away, press, wait ~7 s. <b>Peak:</b> press, then hold a powered quad in the gate (or fly through) for about 4 s &mdash; do each pilot in turn, or all together if they fly at once. Suggested thresholds sit 35% / 60% of the way from noise to peak. Settings are sent over LoRa and retried until the gate confirms; “Gate has” shows what the gate last reported (a status every 15 s). Channel off = pilot not scanned.</div>
   </section>
 
@@ -108,6 +119,7 @@ function render() {
     tile(b.cfg_tx, 'config confirmed') + (b.cfg_tx_fail ? tile(b.cfg_tx_fail, 'config not confirmed', 'var(--bad)') : '') + (b.errors && b.errors.length ? tile(b.errors.length, 'radio errors', 'var(--bad)') : '');
   gateHeard();
   pairUi();
+  wifiUi();
   rxCard();
 }
 
@@ -137,6 +149,16 @@ $('#regionBtn').onclick = () => {
   const r = $('#regionSel').value;
   if (r === (App.base || {}).region) return;
   if (confirm(`Move the gate and this base to ${r === 'US915' ? 'US 915 MHz' : 'EU 868 MHz'}? Use the band allowed where you fly.`)) post('/api/lora/net', { region: r });
+};
+function wifiUi() {
+  const s = App.cfg && App.cfg.settings;
+  $('#wifiCard').hidden = !(s && s.wifi_ch);
+  if (s && document.activeElement !== $('#wifiCh')) $('#wifiCh').value = s.wifi_ch;
+}
+$('#wifiBtn').onclick = () => {
+  const v = parseInt($('#wifiCh').value, 10);
+  if (!(v >= 1 && v <= 13)) { wifiUi(); return; }
+  if (v !== App.cfg.settings.wifi_ch && confirm(`Move the hotspot to channel ${v}? Phones drop off and must rejoin.`)) post('/api/settings', { wifi_ch: v });
 };
 let gateText = '';
 function rxOnlineSet(st) {
@@ -228,6 +250,28 @@ function cal(kind, btn) {
   btn.disabled = true; const t = btn.textContent; btn.textContent = 'measuring…';
   post('/api/gate/cal', { kind, secs: 4 });
   setTimeout(() => { btn.disabled = false; btn.textContent = t; }, 8000);
+}
+let autoReq = null;  // the fly-by run waiting for its result: { seq (undefined: the Mac server does not say), timer }
+$('#calAuto').onclick = async e => {
+  const b = e.target; b.disabled = true; clearTimeout(autoReq && autoReq.timer);
+  const a = autoReq = { timer: setTimeout(() => { if (autoReq === a) { autoReq = null; b.disabled = false; $('#calAutoMsg').textContent = 'no answer from the gate'; } }, 36000) };
+  $('#calAutoMsg').textContent = 'Fly each pilot through the gate once… (up to 30 s)';
+  const r = await post('/api/gate/cal', { kind: 'auto', secs: 30 });
+  if (autoReq !== a) return;  // the result came before the reply
+  if (r && r.error) { clearTimeout(a.timer); autoReq = null; b.disabled = false; $('#calAutoMsg').textContent = r.error; } else a.seq = r && r.seq;
+};
+async function autoApply(c) {
+  const ok = [], none = [];
+  App.cfg.pilots.forEach(p => {
+    const floor = c.lo[p.n - 1], peak = c.hi[p.n - 1];
+    if (!p.enabled) return;
+    if (!c.avg[p.n - 1] || !floor || !peak) { none.push('P' + p.n); return; }
+    sugg[p.n] = [Math.round(floor + 0.6 * (peak - floor)), Math.round(floor + 0.35 * (peak - floor))];  // same formula as step 3
+    ok.push(p.n);
+  });
+  $('#calAutoMsg').textContent = `done for pilots ${ok.join(', ') || 'none'}` + (none.length ? `; no pass seen: ${none.join(', ')}` : '');
+  prows();
+  for (const tr of $('#prows').children) if (ok.includes(+tr.dataset.n)) await sendRow(tr);
 }
 $('#calNoise').onclick = e => cal('noise', e.target); $('#calPeak').onclick = e => cal('peak', e.target);
 function calReady() {
@@ -362,7 +406,7 @@ onMsg(m => {
   else if (m.type === 'link') charts();
   else if (m.type === 'levels' && m.d.live) { liveLast = Date.now(); lbuf.push([Date.now() / 1000, m.d.l.map((v, i) => Math.max(v, m.d.h ? m.d.h[i] : 0))]); if (lbuf.length > 400) lbuf.splice(0, 100); liveUi(); liveDraw(); }
   else if (m.type === 'cfg') { prows(); liveDraw(); }
-  else if (m.type === 'cal') { calReady(); prows(); }
+  else if (m.type === 'cal') { calReady(); prows(); if (m.d.kind === 'auto' && autoReq && (autoReq.seq == null || autoReq.seq === m.d.seq)) { clearTimeout(autoReq.timer); autoReq = null; $('#calAuto').disabled = false; autoApply(m.d); } }
 });
 setInterval(() => { liveUi(); render(); charts(); document.querySelectorAll('.u2').forEach(e => e.textContent = levelShort()); }, 1000);
 </script>
