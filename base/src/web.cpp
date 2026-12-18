@@ -101,11 +101,11 @@ static void post_done(AsyncWebServerRequest *r) {
 }
 
 // (Re)start the hotspot on the saved channel; calling it again on a running AP moves it.
-void web_set_channel() {
+bool web_set_channel() {
 #ifdef AP_PASS
-    WiFi.softAP(AP_SSID, AP_PASS, app_wifi_ch(), 0, 4);
+    return WiFi.softAP(AP_SSID, AP_PASS, app_wifi_ch(), 0, 4);
 #else
-    WiFi.softAP(AP_SSID, nullptr, app_wifi_ch(), 0, 4);
+    return WiFi.softAP(AP_SSID, nullptr, app_wifi_ch(), 0, 4);
 #endif
 }
 

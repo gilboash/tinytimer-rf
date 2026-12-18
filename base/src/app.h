@@ -63,5 +63,5 @@ int app_post(const String &path, JsonDocument &body, String &resp);
 
 // web.cpp
 void web_start();
-void web_set_channel();  // (re)start the hotspot on app_wifi_ch()
+bool web_set_channel();  // (re)start the hotspot on app_wifi_ch()
 void web_publish(const String &json);  // one SSE message to every connected phone

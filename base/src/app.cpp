@@ -73,7 +73,9 @@ struct Lock {
 
 static PilotCfg pilots[8];
 static Settings cfg;
-static uint32_t ap_move_ms;  // set when wifi_ch changed: the hotspot moves ~1 s later
+static bool ch_pending;  // wifi_ch changed: the hotspot moves ~1 s later, after the reply is sent
+static uint32_t ch_at;
+static uint8_t ch_want, ch_prev;  // ch_prev: channel actually running, restored if the move fails
 static Race race;
 static Preferences prefs;
 
@@ -733,7 +735,19 @@ void app_cfg_tx_result(bool ok) {
 
 // ----------------------------------------------------------------- loop ----
 void app_loop() {
-    if (ap_move_ms && millis() - ap_move_ms > 1000) { ap_move_ms = 0; web_set_channel(); }
+    int ch = 0;
+    {
+        Lock l;
+        if (ch_pending && millis() - ch_at >= 1000) { ch = ch_want; ch_pending = false; }
+    }
+    if (ch && !web_set_channel()) {
+        Lock l;
+        cfg.wifi_ch = ch_prev;
+        save_cfg();
+        Serial.printf("{\"ev\":\"wifi\",\"err\":\"channel %d failed\"}\n", ch);
+        app_term("base", "could not change the WiFi channel; staying on the old one");
+        publish_cfg();
+    }
     static double last_sec = 0;
     CfgReq req;
     CalReq creq;
@@ -898,6 +912,10 @@ int app_post(const String &path, JsonDocument &body, String &resp) {
         publish_race();
         resp = (push && cfg_changed) ? "{\"ok\":true,\"pushed_via\":\"lora\"}" : "{\"ok\":true,\"pushed_via\":null}";
     } else if (path == "/api/settings") {
+        if (!body["wifi_ch"].isNull()) {
+            int ch = body["wifi_ch"].is<int>() ? body["wifi_ch"].as<int>() : 0;
+            if (ch < 1 || ch > 13) { resp = "{\"error\":\"wifi_ch must be an integer 1-13\"}"; return 400; }
+        }
         bool changed = false;
         auto upd = [&](auto &field, int v) { if ((int)field != v) { field = v; changed = true; } };
         if (!body["laps"].isNull()) upd(cfg.laps, constrain(body["laps"].as<int>(), 1, 99));
@@ -906,8 +924,10 @@ int app_post(const String &path, JsonDocument &body, String &resp) {
         if (!body["min_lap_ms"].isNull()) upd(cfg.min_lap_ms, constrain(body["min_lap_ms"].as<int>(), 1000, 120000));
         if (!body["wifi_ch"].isNull()) {
             int ch = body["wifi_ch"].as<int>();
-            if (ch < 1 || ch > 13) { resp = "{\"error\":\"wifi_ch must be 1-13\"}"; return 400; }
-            if (ch != cfg.wifi_ch) { cfg.wifi_ch = ch; ap_move_ms = millis() | 1; }  // moved from app_loop, after the reply is sent
+            if (ch != cfg.wifi_ch) {
+                if (!ch_pending) ch_prev = cfg.wifi_ch;
+                cfg.wifi_ch = ch; ch_want = ch; ch_at = millis(); ch_pending = true;
+            }
         }
         save_cfg();
         if (changed) {
