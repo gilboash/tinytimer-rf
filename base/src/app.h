@@ -15,6 +15,10 @@ struct PassEntry {
     uint8_t peak, xp, xl;
 };
 
+#ifndef AP_CHANNEL
+#define AP_CHANNEL 6  // default hotspot channel; changed at runtime by the wifi_ch setting
+#endif
+int app_wifi_ch();
 void app_init();
 // Main loop task: race countdown, CFG queue, once-a-second housekeeping.
 void app_loop();
@@ -59,4 +63,5 @@ int app_post(const String &path, JsonDocument &body, String &resp);
 
 // web.cpp
 void web_start();
+void web_set_channel();  // (re)start the hotspot on app_wifi_ch()
 void web_publish(const String &json);  // one SSE message to every connected phone

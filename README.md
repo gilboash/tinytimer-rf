@@ -508,6 +508,10 @@ retried until confirmed) and shielded for 20 s from a stale report. A gate power
 as it was left, and every phone shows the same thing. Still per phone: round history, callout language and voice,
 beep, screen-awake.
 
+The base's **WiFi hotspot channel** (`wifi_ch`, 1-13, default 6, set on the Base station page) is kept in the base's
+flash. Use channel 1 for an ESP32 bridge that shows laps on HDZero goggles; phones must rejoin after a change. The
+computer server has no hotspot, so it does not have this setting.
+
 The **LoRa network and region** are kept by each board on its own (the gate in its flash, the base in its flash),
 set by pairing; see [Pairing](#pairing-a-gate-and-a-base).
 

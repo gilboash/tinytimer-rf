@@ -25,6 +25,15 @@
     <div class="help"><b>Pair a gate:</b> press, then power on the gate (a gate that has never been paired joins by itself), or press <b>Accept pairing</b> on the gate's own page. Pair one set at a time. After pairing, this base and its gate only hear each other, so two sets can race at the same field. <b>Unpair</b> moves the gate and the base back to the open network. <b>Change region</b> moves both to the other band; the gate is moved first over LoRa, then the base follows when the gate confirms.</div>
   </section>
 
+  <section class="card c12" id="wifiCard" hidden>
+    <h2 style="margin:0">WiFi hotspot</h2>
+    <div class="row" style="margin-top:10px">
+      <label class="field">Channel<input id="wifiCh" type="number" min="1" max="13" step="1"></label>
+      <button id="wifiBtn" style="align-self:end">Set channel</button>
+    </div>
+    <div class="help">Channel 1 is needed for HDZero goggle lap display bridges. Phones reconnect after a change.</div>
+  </section>
+
   <section class="card c6">
     <div class="row" style="justify-content:space-between"><h2 style="margin:0">Signal strength at the base (dBm)</h2>
       <label class="check">Window <select id="win"><option value="120">2 min</option><option value="600" selected>10 min</option><option value="3600">1 h</option></select></label></div>
@@ -108,6 +117,7 @@ function render() {
     tile(b.cfg_tx, 'config confirmed') + (b.cfg_tx_fail ? tile(b.cfg_tx_fail, 'config not confirmed', 'var(--bad)') : '') + (b.errors && b.errors.length ? tile(b.errors.length, 'radio errors', 'var(--bad)') : '');
   gateHeard();
   pairUi();
+  wifiUi();
   rxCard();
 }
 
@@ -137,6 +147,16 @@ $('#regionBtn').onclick = () => {
   const r = $('#regionSel').value;
   if (r === (App.base || {}).region) return;
   if (confirm(`Move the gate and this base to ${r === 'US915' ? 'US 915 MHz' : 'EU 868 MHz'}? Use the band allowed where you fly.`)) post('/api/lora/net', { region: r });
+};
+function wifiUi() {
+  const s = App.cfg && App.cfg.settings;
+  $('#wifiCard').hidden = !(s && s.wifi_ch);
+  if (s && document.activeElement !== $('#wifiCh')) $('#wifiCh').value = s.wifi_ch;
+}
+$('#wifiBtn').onclick = () => {
+  const v = parseInt($('#wifiCh').value, 10);
+  if (!(v >= 1 && v <= 13)) { wifiUi(); return; }
+  if (v !== App.cfg.settings.wifi_ch && confirm(`Move the hotspot to channel ${v}? Phones drop off and must rejoin.`)) post('/api/settings', { wifi_ch: v });
 };
 let gateText = '';
 function rxOnlineSet(st) {

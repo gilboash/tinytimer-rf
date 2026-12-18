@@ -23,6 +23,7 @@ struct Settings {
     bool holeshot = true;    // first crossing is only the hole shot, not a counted lap
     uint8_t countdown = 0;
     uint16_t min_lap_ms = 3000;
+    uint8_t wifi_ch = AP_CHANNEL;  // hotspot channel, 1-13
 };
 // The base keeps the raw laps of the current round; the page works out standings,
 // finishes and call-outs and keeps the history (as the Chorus32 race page does).
@@ -72,6 +73,7 @@ struct Lock {
 
 static PilotCfg pilots[8];
 static Settings cfg;
+static uint32_t ap_move_ms;  // set when wifi_ch changed: the hotspot moves ~1 s later
 static Race race;
 static Preferences prefs;
 
@@ -179,6 +181,7 @@ static void cfg_to_json(JsonObject o) {
     s["holeshot"] = cfg.holeshot;
     s["countdown"] = cfg.countdown;
     s["min_lap_ms"] = cfg.min_lap_ms;
+    s["wifi_ch"] = cfg.wifi_ch;
 }
 
 static void save_cfg() {
@@ -214,6 +217,7 @@ static void load_cfg() {
     cfg.holeshot = s2["holeshot"] | cfg.holeshot;
     cfg.countdown = s2["countdown"] | cfg.countdown;
     cfg.min_lap_ms = s2["min_lap_ms"] | cfg.min_lap_ms;
+    cfg.wifi_ch = constrain(s2["wifi_ch"] | (int)cfg.wifi_ch, 1, 13);
 }
 
 // ------------------------------------------------------------ publishing ----
@@ -236,6 +240,7 @@ static void race_to_json(JsonObject o) {
     s["holeshot"] = cfg.holeshot;
     s["countdown"] = cfg.countdown;
     s["min_lap_ms"] = cfg.min_lap_ms;
+    s["wifi_ch"] = cfg.wifi_ch;
     JsonObject laps = o["laps"].to<JsonObject>();
     for (int i = 0; i < 8; i++) {
         JsonArray a = laps[String(i + 1)].to<JsonArray>();
@@ -727,6 +732,7 @@ void app_cfg_tx_result(bool ok) {
 
 // ----------------------------------------------------------------- loop ----
 void app_loop() {
+    if (ap_move_ms && millis() - ap_move_ms > 1000) { ap_move_ms = 0; web_set_channel(); }
     static double last_sec = 0;
     CfgReq req;
     CalReq creq;
@@ -804,6 +810,8 @@ void app_loop() {
     else if (have_net) radio_move_net(netr.net, netr.region);
     if (have) radio_send_cfg(req.gate, req.pilot, req.freq, req.enter, req.exit, req.save);  // outside the lock: slow
 }
+
+int app_wifi_ch() { return cfg.wifi_ch; }
 
 void app_init() {
     lk = xSemaphoreCreateRecursiveMutex();
@@ -895,6 +903,11 @@ int app_post(const String &path, JsonDocument &body, String &resp) {
         if (!body["countdown"].isNull()) upd(cfg.countdown, constrain(body["countdown"].as<int>(), 0, 30));
         if (!body["holeshot"].isNull()) upd(cfg.holeshot, body["holeshot"].as<bool>() ? 1 : 0);
         if (!body["min_lap_ms"].isNull()) upd(cfg.min_lap_ms, constrain(body["min_lap_ms"].as<int>(), 1000, 120000));
+        if (!body["wifi_ch"].isNull()) {
+            int ch = body["wifi_ch"].as<int>();
+            if (ch < 1 || ch > 13) { resp = "{\"error\":\"wifi_ch must be 1-13\"}"; return 400; }
+            if (ch != cfg.wifi_ch) { cfg.wifi_ch = ch; ap_move_ms = millis() | 1; }  // moved from app_loop, after the reply is sent
+        }
         save_cfg();
         if (changed) {
             set_edit_ms = millis() | 1;
