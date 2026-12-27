@@ -23,6 +23,8 @@ struct Settings {
     bool holeshot = true;    // first crossing is only the hole shot, not a counted lap
     uint8_t countdown = 0;
     uint16_t min_lap_ms = 3000;
+    uint8_t wifi_ch = AP_CHANNEL;  // hotspot channel, 1-13
+    char wifi_ssid[33] = AP_SSID;
 };
 // The base keeps the raw laps of the current round; the page works out standings,
 // finishes and call-outs and keeps the history (as the Chorus32 race page does).
@@ -72,6 +74,10 @@ struct Lock {
 
 static PilotCfg pilots[8];
 static Settings cfg;
+static bool wifi_pending;  // name or channel changed: the hotspot moves ~1 s later, after the reply is sent
+static uint32_t wifi_at;
+static uint8_t ch_prev;    // what is actually running, restored if the move fails
+static char ssid_prev[33];
 static Race race;
 static Preferences prefs;
 
@@ -136,11 +142,14 @@ static void clip_name(char *dst, const char *src) {
 
 struct LiveReq { uint8_t gate, secs; };
 static std::vector<LiveReq> live_q;
-struct CalReq { uint8_t gate, kind, secs; };
+struct CalReq { uint8_t gate, kind, secs, pilots; uint16_t seq; };
 static std::vector<CalReq> cal_q;
-struct CalRes { bool have = false; double t = 0; uint8_t gate = 0, lo[8], avg[8], hi[8]; };
-static CalRes cal_res[2];
+struct CalRes { bool have = false; double t = 0; uint16_t seq = 0; uint8_t gate = 0, lo[8], avg[8], hi[8]; };
+static CalRes cal_res[3];
 static void cal_to_json(JsonObject o, const CalRes &c, int kind);
+// Receiver trims: from the gate's sync, and the last receiver calibration's result (seq 0 = none yet)
+static struct { bool have; double t; ll_rxcal_t r; } rxcal;
+static void rxcal_to_json(JsonObject o, bool result = false);  // result: a run just ended, not only the trims in use
 
 static double mono() { return esp_timer_get_time() / 1e6; }
 static bool g_snr = false;  // gate reports SNR codes (dB above noise) instead of RSSI
@@ -179,6 +188,8 @@ static void cfg_to_json(JsonObject o) {
     s["holeshot"] = cfg.holeshot;
     s["countdown"] = cfg.countdown;
     s["min_lap_ms"] = cfg.min_lap_ms;
+    s["wifi_ch"] = cfg.wifi_ch;
+    s["wifi_ssid"] = cfg.wifi_ssid;
 }
 
 static void save_cfg() {
@@ -187,6 +198,15 @@ static void save_cfg() {
     String s;
     serializeJson(d, s);
     prefs.putString("cfg", s);
+}
+
+// 1-32 bytes, and nothing that would break the JSON lines on USB
+static bool ssid_ok(const char *s) {
+    size_t n = strlen(s);
+    if (n < 1 || n > 32 || s[0] == ' ' || s[n - 1] == ' ') return false;
+    for (; *s; s++)
+        if ((uint8_t)*s < 0x20 || *s == 0x7F || *s == '"' || *s == '\\') return false;
+    return true;
 }
 
 static void load_cfg() {
@@ -214,6 +234,9 @@ static void load_cfg() {
     cfg.holeshot = s2["holeshot"] | cfg.holeshot;
     cfg.countdown = s2["countdown"] | cfg.countdown;
     cfg.min_lap_ms = s2["min_lap_ms"] | cfg.min_lap_ms;
+    cfg.wifi_ch = constrain(s2["wifi_ch"] | (int)cfg.wifi_ch, 1, 13);
+    const char *ssid = s2["wifi_ssid"] | cfg.wifi_ssid;
+    if (ssid_ok(ssid)) strlcpy(cfg.wifi_ssid, ssid, sizeof(cfg.wifi_ssid));
 }
 
 // ------------------------------------------------------------ publishing ----
@@ -236,6 +259,7 @@ static void race_to_json(JsonObject o) {
     s["holeshot"] = cfg.holeshot;
     s["countdown"] = cfg.countdown;
     s["min_lap_ms"] = cfg.min_lap_ms;
+    s["wifi_ch"] = cfg.wifi_ch;
     JsonObject laps = o["laps"].to<JsonObject>();
     for (int i = 0; i < 8; i++) {
         JsonArray a = laps[String(i + 1)].to<JsonArray>();
@@ -298,6 +322,9 @@ static void gate_status_to_json(JsonObject o, const GateStatus &g) {
 }
 
 static void base_to_json(JsonObject o) {
+    JsonObject wf = o["wifi"].to<JsonObject>();
+    wf["ssid"] = cfg.wifi_ssid;
+    wf["ch"] = cfg.wifi_ch;
     if (base.hello) {
         JsonObject h = o["hello"].to<JsonObject>();
         h["role"] = "lapbase";
@@ -390,6 +417,8 @@ String app_snapshot() {
     JsonObject cl = d["cal"].to<JsonObject>();
     if (cal_res[0].have) cal_to_json(cl["noise"].to<JsonObject>(), cal_res[0], 0);
     if (cal_res[1].have) cal_to_json(cl["peak"].to<JsonObject>(), cal_res[1], 1);
+    if (cal_res[2].have) cal_to_json(cl["auto"].to<JsonObject>(), cal_res[2], 2);
+    if (rxcal.have) rxcal_to_json(cl["rx"].to<JsonObject>());
     d["now"] = mono();
     d["sim"] = false;
     d["local"] = true;
@@ -630,9 +659,60 @@ void app_rx_status(uint8_t gate, uint32_t gate_ms, float rssi, float snr, uint16
     publish_base();
 }
 
-void app_rx_sync(uint8_t gate, uint8_t rev, uint8_t laps, uint8_t flags, uint8_t countdown, uint16_t min_lap_ms,
-                 const char names_in[8][LL_NAME_LEN], const uint8_t rx_in[8]) {
+static void rxcal_to_json(JsonObject o, bool result) {
+    const ll_rxcal_t &r = rxcal.r;
+    o["kind"] = "rx";
+    o["result"] = result;
+    o["seq"] = r.seq;
+    o["reset"] = r.kind == LL_CAL_RX_RESET;
+    o["t"] = rxcal.t;
+    o["freq"] = r.freq_mhz;
+    o["ok"] = r.ok;
+    o["online"] = r.online;
+    JsonArray raw = o["raw"].to<JsonArray>(), trim = o["trim"].to<JsonArray>();
+    for (int i = 0; i < LL_RECEIVERS; i++) {
+        raw.add(r.raw[i]);
+        trim.add(r.trim[i]);
+    }
+}
+
+static void publish_rxcal(bool result) {
+    JsonDocument d;
+    d["type"] = "cal";
+    rxcal_to_json(d["d"].to<JsonObject>(), result);
+    publish(d);
+}
+
+void app_rx_rxcal(const ll_rxcal_t &r) {
     Lock l;
+    rxcal.have = true;
+    rxcal.t = mono();
+    rxcal.r = r;
+    publish_rxcal(true);
+    app_term("base", r.kind == LL_CAL_RX_RESET ? "receiver trims cleared" : r.freq_mhz ? "receivers calibrated" : "receiver calibration: no transmitter found");
+}
+
+uint16_t app_start_cal(uint8_t kind, unsigned secs, unsigned pilot) {
+    Lock l;
+    static uint16_t seq = esp_random();  // random start: the gate ignores the seq it ran last
+    if (!++seq) ++seq;
+    unsigned max_s = kind == LL_CAL_AUTO ? LL_CAL_AUTO_MAX_S : 10;
+    if (cal_q.size() < 4)
+        cal_q.push_back({gate_id(), kind, (uint8_t)(secs > max_s ? max_s : secs), (uint8_t)(pilot ? 1u << (pilot - 1) : 0), seq});
+    static const char *const what[] = {"calibrate: measure noise", "calibrate: measure peak", "calibrate: fly-by",
+                                       "calibrate: receivers", "calibrate: clear the receiver trims"};
+    app_term("tx:base", what[kind]);
+    return seq;
+}
+
+void app_rx_sync(uint8_t gate, uint8_t rev, uint8_t laps, uint8_t flags, uint8_t countdown, uint16_t min_lap_ms,
+                 const char names_in[8][LL_NAME_LEN], const uint8_t rx_in[8], const int8_t trim[LL_RECEIVERS]) {
+    Lock l;
+    if (!rxcal.have || memcmp(rxcal.r.trim, trim, sizeof(rxcal.r.trim))) {
+        rxcal.have = true;
+        memcpy(rxcal.r.trim, trim, sizeof(rxcal.r.trim));
+        publish_rxcal(false);
+    }
     bool changed = false;
     if (!just_edited(rx_edit_ms))
         for (int i = 0; i < 8; i++)
@@ -691,8 +771,9 @@ void app_rx_live(uint8_t gate, const uint8_t level[8], const uint8_t hold[8], ui
 }
 
 static void cal_to_json(JsonObject o, const CalRes &c, int kind) {
-    o["kind"] = kind == LL_CAL_NOISE ? "noise" : "peak";
+    o["kind"] = kind == LL_CAL_NOISE ? "noise" : kind == LL_CAL_PEAK ? "peak" : "auto";
     o["gate"] = c.gate;
+    o["seq"] = c.seq;
     o["t"] = c.t;
     JsonArray lo = o["lo"].to<JsonArray>(), avg = o["avg"].to<JsonArray>(), hi = o["hi"].to<JsonArray>();
     for (int i = 0; i < 8; i++) {
@@ -702,21 +783,25 @@ static void cal_to_json(JsonObject o, const CalRes &c, int kind) {
     }
 }
 
-void app_rx_cal(uint8_t gate, uint8_t kind, const uint8_t lo[8], const uint8_t avg[8], const uint8_t hi[8]) {
+void app_rx_cal(uint8_t gate, uint8_t kind, uint16_t seq, const uint8_t lo[8], const uint8_t avg[8], const uint8_t hi[8]) {
     Lock l;
-    if (kind > 1) return;
+    if (kind > LL_CAL_AUTO) return;
     CalRes &c = cal_res[kind];
     c.have = true;
     c.t = mono();
     c.gate = gate;
+    c.seq = seq;
     memcpy(c.lo, lo, 8);
     memcpy(c.avg, avg, 8);
     memcpy(c.hi, hi, 8);
+    if (kind == LL_CAL_AUTO)  // the gate has set these thresholds: take them from its next status
+        for (int i = 0; i < 8; i++)
+            if (avg[i]) edit_ms[i] = 0;
     JsonDocument d;
     d["type"] = "cal";
     cal_to_json(d["d"].to<JsonObject>(), c, kind);
     publish(d);
-    app_term("base", kind == LL_CAL_NOISE ? "calibration: noise levels received" : "calibration: peak levels received");
+    app_term("base", kind == LL_CAL_NOISE ? "calibration: noise levels received" : kind == LL_CAL_PEAK ? "calibration: peak levels received" : "calibration: fly-by result received");
 }
 
 void app_cfg_tx_result(bool ok) {
@@ -727,6 +812,26 @@ void app_cfg_tx_result(bool ok) {
 
 // ----------------------------------------------------------------- loop ----
 void app_loop() {
+    bool move = false;
+    {
+        Lock l;
+        if (wifi_pending && millis() - wifi_at >= 1000) { move = true; wifi_pending = false; }
+    }
+    if (move) {
+        bool ok = web_start_ap();
+        if (!ok) {
+            {
+                Lock l;
+                cfg.wifi_ch = ch_prev;
+                strlcpy(cfg.wifi_ssid, ssid_prev, sizeof(cfg.wifi_ssid));
+                save_cfg();
+            }
+            web_start_ap();
+        }
+        app_term("base", ok ? "the WiFi hotspot was restarted with its new name or channel" : "could not change the WiFi hotspot; it keeps its old name and channel");
+        publish_cfg();
+        publish_base();
+    }
     static double last_sec = 0;
     CfgReq req;
     CalReq creq;
@@ -775,7 +880,7 @@ void app_loop() {
         if (!live_q.empty()) { lreq = live_q.front(); live_q.erase(live_q.begin()); have_live = true; }
     }
     if (have_live) radio_send_live(lreq.gate, lreq.secs);
-    if (have_cal) radio_send_cal(creq.gate, creq.kind, creq.secs);
+    if (have_cal) radio_send_cal(creq.gate, creq.kind, creq.secs, creq.pilots, creq.seq);
     uint8_t rxmap[8];
     bool have_rxmap = false;
     {
@@ -803,6 +908,28 @@ void app_loop() {
     if (have_net && netr.pair) radio_pair(netr.secs);
     else if (have_net) radio_move_net(netr.net, netr.region);
     if (have) radio_send_cfg(req.gate, req.pilot, req.freq, req.enter, req.exit, req.save);  // outside the lock: slow
+}
+
+int app_wifi_ch() { return cfg.wifi_ch; }
+const char *app_wifi_ssid() { return cfg.wifi_ssid; }
+
+const char *app_set_wifi(int ch, const char *ssid) {
+    Lock l;
+    if (!ch) ch = cfg.wifi_ch;
+    if (!ssid) ssid = cfg.wifi_ssid;
+    if (ch < 1 || ch > 13) return "the channel must be 1-13";
+    if (!ssid_ok(ssid)) return "the name must be 1-32 characters (accents and emoji count for more), without quotes, backslashes or spaces at the ends";
+    if (ch == cfg.wifi_ch && !strcmp(ssid, cfg.wifi_ssid)) return nullptr;
+    if (!wifi_pending) {
+        ch_prev = cfg.wifi_ch;
+        strlcpy(ssid_prev, cfg.wifi_ssid, sizeof(ssid_prev));
+    }
+    cfg.wifi_ch = ch;
+    strlcpy(cfg.wifi_ssid, ssid, sizeof(cfg.wifi_ssid));
+    save_cfg();
+    wifi_at = millis();
+    wifi_pending = true;
+    return nullptr;
 }
 
 void app_init() {
@@ -889,6 +1016,14 @@ int app_post(const String &path, JsonDocument &body, String &resp) {
         publish_race();
         resp = (push && cfg_changed) ? "{\"ok\":true,\"pushed_via\":\"lora\"}" : "{\"ok\":true,\"pushed_via\":null}";
     } else if (path == "/api/settings") {
+        if (!body["wifi_ch"].isNull()) {
+            int ch = body["wifi_ch"].is<int>() ? body["wifi_ch"].as<int>() : 0;
+            if (ch < 1 || ch > 13) { resp = "{\"error\":\"wifi_ch must be an integer 1-13\"}"; return 400; }
+        }
+        if (!body["wifi_ch"].isNull() || !body["wifi_ssid"].isNull()) {
+            const char *err = app_set_wifi(body["wifi_ch"] | 0, body["wifi_ssid"].isNull() ? nullptr : (body["wifi_ssid"] | ""));
+            if (err) { resp = String("{\"error\":\"") + err + "\"}"; return 400; }
+        }
         bool changed = false;
         auto upd = [&](auto &field, int v) { if ((int)field != v) { field = v; changed = true; } };
         if (!body["laps"].isNull()) upd(cfg.laps, constrain(body["laps"].as<int>(), 1, 99));
@@ -911,10 +1046,12 @@ int app_post(const String &path, JsonDocument &body, String &resp) {
         return 409;
     } else if (path == "/api/gate/cal") {
         String kind = body["kind"] | "noise";
-        int secs = constrain(body["secs"] | 4, 1, 10);
-        if (cal_q.size() < 4) cal_q.push_back({gate_id(), (uint8_t)(kind == "peak" ? LL_CAL_PEAK : LL_CAL_NOISE), (uint8_t)secs});
-        app_term("tx:base", kind == "peak" ? "calibrate: measure peak" : "calibrate: measure noise");
-        resp = "{\"ok\":true,\"secs\":" + String(secs) + "}";
+        uint8_t k = kind == "auto" ? LL_CAL_AUTO : kind == "rx" ? LL_CAL_RX : kind == "rxreset" ? LL_CAL_RX_RESET : kind == "peak" ? LL_CAL_PEAK : LL_CAL_NOISE;
+        int pilot = body["pilot"] | 0;
+        if (pilot < 0 || pilot > 8) { resp = "{\"error\":\"pilot 0-8\"}"; return 400; }
+        if (k >= LL_CAL_AUTO && (race.state == STAGING || race.state == RACING)) { resp = "{\"error\":\"not during a race\"}"; return 409; }
+        uint16_t seq = app_start_cal(k, max(0, body["secs"] | 0), pilot);
+        resp = "{\"ok\":true,\"seq\":" + String(seq) + "}";
     } else if (path == "/api/gate/live") {
         int secs = constrain(body["secs"] | 60, 0, 60);
         if (live_q.size() < 4) live_q.push_back({gate_id(), (uint8_t)secs});

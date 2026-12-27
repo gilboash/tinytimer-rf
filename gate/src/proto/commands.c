@@ -33,6 +33,7 @@
 #include "gate_io.h"
 #include "lora_link.h"
 #include "node_link.h"
+#include "calib.h"
 #include "node_wire.h"
 #include "esp_system.h"
 
@@ -99,12 +100,11 @@ static void gate_set_fft(scan_config_t *c, unsigned nfft) {
 }
 
 /* GATE mode defaults: per-channel levels only, small FFT, no spectrum,
- * manual gain 45 (set here so a monitor-mode gain never carries over; PLAN.md,
- * gain sweep) and lap.c's 255 ms median filter. */
+ * manual gain GATE_GAIN (set here so a monitor-mode gain never carries over; gate.h) and lap.c's 255 ms median filter. */
 static void gate_defaults(scan_config_t *c) {
     c->gate = true;
     c->gain_mode = RADIO_GAIN_MANUAL;
-    c->gain = 45;
+    c->gain = GATE_GAIN;
     c->metrics_mode = METRICS_SNR; /* level above each channel's own noise floor: one threshold fits every pilot */
     gate_set_fft(c, 64);
     c->spec_every = 0;
@@ -227,8 +227,8 @@ static bool gate_allowed(const char *line) {
                                         "FILTER AUTO", "MODE GROUP", "MODE SINGLE", "CONFIG SAVE",
                                         "CONFIG RESET", "RECAL", "LEVELFILTER MEDIAN", "LEVELFILTER EMA",
                                         "LEVELFILTER?", "PHYIDLE?", "GPIO?", "GATE?", "GATE RESET", "GATE SAVE", "LORA?", "STREAM?",
-                                        "ROLE?", "NODES?", "ROLE MASTER", "NODES SCAN", "NODES SWAP", "NODES LINES", "STACKS?"};
-    static const char *const prefix[] = {"GAIN MANUAL ", "FFT ", "FILTER ", "IQCORR ", "PHYIDLE ", "THROTTLE ", "GPIO ", "PILOT ", "THRESH ", "NAME ", "RACESET ", "GATE ", "STREAM ", "SIMPASS ", "LORA ", "ROLE NODE ", "ROLE RECEIVER ", "RX "};
+                                        "CAL RX RESET", "ROLE?", "NODES?", "ROLE MASTER", "NODES SCAN", "NODES SWAP", "NODES LINES", "STACKS?"};
+    static const char *const prefix[] = {"GAIN MANUAL ", "FFT ", "FILTER ", "IQCORR ", "PHYIDLE ", "THROTTLE ", "GPIO ", "PILOT ", "THRESH ", "NAME ", "RACESET ", "GATE ", "STREAM ", "SIMPASS ", "LORA ", "ROLE NODE ", "ROLE RECEIVER ", "RX ", "CAL "};
     for (unsigned j = 0; j < sizeof(exact) / sizeof(exact[0]); j++)
         if (!strcmp(line, exact[j])) return true;
     for (unsigned j = 0; j < sizeof(prefix) / sizeof(prefix[0]); j++)
@@ -356,6 +356,9 @@ static void send_gate(void) {
               gate_id(), node_link_role(), (unsigned)gate_min_lap_ms(), gate_metric_is_snr() ? "snr" : "rssi", gate_meta_rev(), rc.laps,
               (rc.flags & LL_SET_HOLESHOT) ? 1u : 0u, rc.countdown);
     reply_nodes();
+    int8_t tr[GATE_RECEIVERS];
+    gate_get_trims(tr);
+    reply_add(",\"trim\":[%d,%d,%d,%d,%d]", tr[0], tr[1], tr[2], tr[3], tr[4]);
     reply_add(",\"pilots\":[");
     gate_view_t v;
     gate_view(&v);
@@ -479,6 +482,15 @@ static bool handle_gate(char *line) {
         link_printf("OK restarting as %s %u%s\n", r ? "node" : "master", r & 0x7F, (r & 0x80) ? " (SDA D6, SCL D7)" : "");
         vTaskDelay(pdMS_TO_TICKS(200));
         esp_restart();
+    } else if (!strncmp(line, "CAL ", 4)) {
+        /* CAL RX [secs] | CAL RX RESET | CAL FLY [pilot, 0 = all] [secs]: the result comes as CALRES */
+        bool ok = false;
+        a = b = 0;
+        if (!strcmp(line, "CAL RX RESET")) ok = calib_start(LL_CAL_RX_RESET, 0, 0);
+        else if (!strcmp(line, "CAL RX") || sscanf(line, "CAL RX %" SCNu32 " %c", &a, &extra) == 1) ok = calib_start(LL_CAL_RX, a, 0);
+        else if (!strcmp(line, "CAL FLY") || (sscanf(line, "CAL FLY %" SCNu32 " %" SCNu32 " %c", &a, &b, &extra) >= 1 && a <= GATE_SEATS))
+            ok = calib_start(LL_CAL_AUTO, b, a ? (uint8_t)(1u << (a - 1)) : 0);
+        link_text(ok ? "OK\n" : "ERR cal\n");
     } else if (sscanf(line, "RX %" SCNu32 " %" SCNu32 " %c", &n, &a, &extra) == 2) {
         /* RX <pilot 1-8> <receiver 0-4>: 0 = this board. */
         link_text(gate_set_rx(n, (uint8_t)a) ? "OK\n" : "ERR rx\n");

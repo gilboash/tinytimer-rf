@@ -13,8 +13,11 @@
 //        NAME <pilot> <text>   SET <laps> <holeshot 0|1> <countdown> <min_lap_ms>   SYNC
 //        LIVE <secs>                  (0 = stop; live levels come back as {"ev":"live",...})
 //        CAL <noise|peak> [secs]      (result comes back as {"ev":"cal",...})
+//        CAL auto [secs] [pilot]      (fly-by: the gate sets the thresholds of who passed; 0 = all)
+//        CAL <rx [secs]|rxreset>      (receiver trims; comes back as {"ev":"rxcal",...})
 //        RXMAP <rx of pilot 1> ... <rx of pilot 8>   (0 = the gate, 1..4 = receiver node)
 //        SIMPASS <pilot>              (a test pass through the receiver that scans the pilot)
+//        WIFI? | WIFI <channel> <name>   (the hotspot; answers {"ev":"wifi",...})
 //        PAIR <secs>                  (0 = stop; offer this base's network to unpaired gates)
 //        NET <0-254> <EU868|US915>    (move this base and its gates; 0 = the open network)
 //        INFO
@@ -144,6 +147,8 @@ static void onStatus(const uint8_t *b, size_t len, uint32_t rxMs, float rssi, fl
 
 static void onCfgAck(uint16_t seq);
 
+static struct { bool used; ll_cal_req_t req; uint8_t tries; uint32_t next; } pcal;
+
 static void pollRadio() {
     if (!packetReady()) return;
     uint32_t rxMs = millis();
@@ -184,7 +189,7 @@ static void pollRadio() {
         else if (buf[0] == LL_MAGIC_SYNC && len == sizeof(ll_sync_pkt_t)) {
             ll_sync_pkt_t y;
             memcpy(&y, buf, sizeof(y));
-            app_rx_sync(y.gate_id, y.meta_rev, y.laps, y.flags, y.countdown, y.min_lap_ms, y.name, y.rx);
+            app_rx_sync(y.gate_id, y.meta_rev, y.laps, y.flags, y.countdown, y.min_lap_ms, y.name, y.rx, y.trim);
             Serial.printf("{\"ev\":\"sync\",\"gate\":%u,\"rev\":%u,\"laps\":%u,\"holeshot\":%u,\"countdown\":%u,\"min_lap_ms\":%u,\"names\":[",
                           y.gate_id, y.meta_rev, y.laps, (y.flags & LL_SET_HOLESHOT) ? 1 : 0, y.countdown, y.min_lap_ms);
             for (int i = 0; i < LL_MAX_PILOTS; i++) {
@@ -195,6 +200,8 @@ static void pollRadio() {
             }
             Serial.print("],\"rx\":[");
             for (int i = 0; i < LL_MAX_PILOTS; i++) Serial.printf("%s%u", i ? "," : "", y.rx[i]);
+            Serial.print("],\"trim\":[");
+            for (int i = 0; i < LL_RECEIVERS; i++) Serial.printf("%s%d", i ? "," : "", y.trim[i]);
             Serial.print("]}\n");
         }
         else if (buf[0] == LL_MAGIC_LIVE && len == sizeof(ll_live_pkt_t)) {
@@ -210,8 +217,12 @@ static void pollRadio() {
         else if (buf[0] == LL_MAGIC_CALRES && len == sizeof(ll_cal_res_t)) {
             ll_cal_res_t r;
             memcpy(&r, buf, sizeof(r));
-            app_rx_cal(r.gate_id, r.kind, r.lo, r.avg, r.hi);
-            Serial.printf("{\"ev\":\"cal\",\"gate\":%u,\"kind\":%u", r.gate_id, r.kind);
+            static uint16_t last_seq;  // the gate sends a result three times
+            if (r.seq == last_seq) { radio.startReceive(); return; }
+            last_seq = r.seq;
+            if (pcal.used && pcal.req.seq == r.seq) pcal.used = false;
+            app_rx_cal(r.gate_id, r.kind, r.seq, r.lo, r.avg, r.hi);
+            Serial.printf("{\"ev\":\"cal\",\"gate\":%u,\"kind\":%u,\"seq\":%u", r.gate_id, r.kind, r.seq);
             const uint8_t *arr[3] = {r.lo, r.avg, r.hi};
             const char *nm[3] = {"lo", "avg", "hi"};
             for (int k = 0; k < 3; k++) {
@@ -220,6 +231,21 @@ static void pollRadio() {
                 Serial.print("]");
             }
             Serial.print("}\n");
+        }
+        else if (buf[0] == LL_MAGIC_RXCAL && len == sizeof(ll_rxcal_t)) {
+            ll_rxcal_t r;
+            memcpy(&r, buf, sizeof(r));
+            static uint16_t last_seq;
+            if (r.seq == last_seq) { radio.startReceive(); return; }
+            last_seq = r.seq;
+            if (pcal.used && pcal.req.seq == r.seq) pcal.used = false;
+            app_rx_rxcal(r);
+            Serial.printf("{\"ev\":\"rxcal\",\"gate\":%u,\"seq\":%u,\"reset\":%d,\"freq\":%u,\"ok\":%u,\"online\":%u,\"raw\":[", r.gate_id, r.seq,
+                          r.kind == LL_CAL_RX_RESET, r.freq_mhz, r.ok, r.online);
+            for (int i = 0; i < LL_RECEIVERS; i++) Serial.printf("%s%u", i ? "," : "", r.raw[i]);
+            Serial.print("],\"trim\":[");
+            for (int i = 0; i < LL_RECEIVERS; i++) Serial.printf("%s%d", i ? "," : "", r.trim[i]);
+            Serial.print("]}\n");
         }
     } else if (st == RADIOLIB_ERR_CRC_MISMATCH) {
         Serial.printf("{\"ev\":\"bad\",\"ms\":%lu,\"why\":\"crc\"}\n", (unsigned long)rxMs);
@@ -242,7 +268,6 @@ struct PendCfg {
 };
 static PendCfg pcfg[16];
 static uint32_t lastTx = 0;
-static struct { bool used; ll_cal_req_t req; uint8_t tries; uint32_t next; } pcal;
 static struct { bool used; ll_live_req_t req; uint8_t tries; uint32_t next; } plive;
 static struct { bool used; ll_syncreq_pkt_t req; uint32_t next; } psync;
 static struct { bool used; ll_net_pkt_t req; uint8_t tries; uint32_t next; } pnet;
@@ -373,15 +398,16 @@ void radio_request_sync(uint8_t gate) {
     psync.next = millis();
 }
 
-void radio_send_cal(uint8_t gate, uint8_t kind, uint8_t secs) {
+void radio_send_cal(uint8_t gate, uint8_t kind, uint8_t secs, uint8_t pilots, uint16_t seq) {
     pcal.used = true;
     pcal.req = {};
     pcal.req.magic = LL_MAGIC_CAL;
     pcal.req.version = LL_VERSION;
     pcal.req.gate_id = gate;
-    pcal.req.seq = ++cfgSeq;
+    pcal.req.seq = seq;
     pcal.req.kind = kind;
     pcal.req.secs = secs;
+    pcal.req.pilots = pilots;
     pcal.tries = 0;
     pcal.next = millis();
 }
@@ -471,7 +497,7 @@ static void serviceTx() {
         radio.startReceive();
         lastTx = millis();
         pcal.next = lastTx + 600;
-        if (++pcal.tries >= 2) pcal.used = false;  // the repeat is harmless if the gate already started
+        if (++pcal.tries >= 3) pcal.used = false;  // the repeats are harmless: same seq
         return;
     }
     if (psync.used && (int32_t)(now - psync.next) >= 0) {
@@ -520,6 +546,16 @@ static void handleLine(String &l) {
     l.trim();
     if (l == "INFO") {
         printHello();
+        return;
+    }
+    if (l == "WIFI?") {
+        Serial.printf("{\"ev\":\"wifi\",\"ok\":1,\"ssid\":\"%s\",\"ch\":%d}\n", app_wifi_ssid(), app_wifi_ch());
+        return;
+    }
+    if (l.startsWith("WIFI ")) {
+        int sp = l.indexOf(' ', 5);
+        const char *err = app_set_wifi(l.substring(5).toInt(), sp > 0 ? l.c_str() + sp + 1 : nullptr);
+        if (err) Serial.printf("{\"ev\":\"err\",\"what\":\"wifi: %s\"}\n", err);
         return;
     }
     if (l == "RSSI") {  /* the channel's instantaneous signal level over 2 s, while receiving */
@@ -582,9 +618,12 @@ static void handleLine(String &l) {
         return;
     }
     char kindw[8];
-    unsigned secs = 4;
-    if (sscanf(l.c_str(), "CAL %7s %u", kindw, &secs) >= 1 && (!strcmp(kindw, "noise") || !strcmp(kindw, "peak"))) {
-        radio_send_cal(0xFF, !strcmp(kindw, "peak") ? LL_CAL_PEAK : LL_CAL_NOISE, secs < 1 ? 1 : secs > 10 ? 10 : secs);
+    unsigned secs = 0, pil = 0;
+    if (sscanf(l.c_str(), "CAL %7s %u %u", kindw, &secs, &pil) >= 1) {
+        static const char *const kinds[] = {"noise", "peak", "auto", "rx", "rxreset"};  // LL_CAL_*
+        for (uint8_t k = 0; k < 5; k++)
+            if (!strcmp(kindw, kinds[k]) && pil <= LL_MAX_PILOTS)
+                app_start_cal(k, secs, pil);
         return;
     }
     char gate[8];

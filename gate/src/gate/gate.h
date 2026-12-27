@@ -11,6 +11,7 @@
 
 #define GATE_SEATS PROFILE_MAX_CHANNELS
 #define GATE_MAX_NODES 4  /* receiver nodes on the I2C bus (node_wire.h) */
+#define GATE_RECEIVERS (GATE_MAX_NODES + 1)  /* 0 = this board */
 
 typedef struct {
     uint8_t pilot;      /* 1..8 */
@@ -77,6 +78,33 @@ void gate_view(gate_view_t *v);
 typedef struct { uint8_t lo[GATE_SEATS], avg[GATE_SEATS], hi[GATE_SEATS]; } gate_cal_t;
 void gate_cal_start(void);
 void gate_cal_finish(gate_cal_t *out);
+/* Fly-by (cal.h): pilots = bit per pilot, 0 = all that are scanned. false: nothing to watch. finish
+ * sets the thresholds of the pilots that passed (avg = 1) and gives lo = quiet, hi = peak. */
+bool gate_fly_start(uint8_t pilots);
+bool gate_fly_done(void);
+void gate_fly_finish(gate_cal_t *out);
+
+/* Radio gain, the same on every receiver (the master sends its own to the nodes). An overloaded
+ * receiver's SNR collapses, from 52 dB to 30-38 in the bench test: at gain 45 a VTX in the
+ * gate does that. Gain 25 reads the same signal at 45 dB, 12 dB under full scale; every 10 steps
+ * are 12 dB. The receiver calibration measures lower still: overload there would pass for a
+ * difference between antennas. */
+#define GATE_GAIN 25
+#define GATE_CAL_GAIN 15
+uint8_t gate_get_gain(void);          /* NW_GAIN_AUTO = automatic */
+void gate_set_gain(uint8_t gain);
+/* Receiver calibration (calib.c). gate_sweep puts every receiver on these frequencies at
+ * GATE_CAL_GAIN (NULL: back to the pilots); levels are then untrimmed, averaged per receiver, and nothing counts as a pass. */
+bool gate_sweep(const uint16_t *freq_mhz);
+bool gate_sweeping(void);
+void gate_sweep_clear(void);
+void gate_sweep_sample(unsigned receiver, const uint8_t level[GATE_SEATS]);
+uint8_t gate_sweep_mean(unsigned receiver, unsigned seat);
+/* What receiver node n should scan for a seat now, thresholds on its own untrimmed scale. */
+void gate_node_seat(unsigned n, unsigned seat, uint16_t *freq_mhz, uint8_t *enter, uint8_t *exit_);
+/* Receiver trims in level codes (0.25 dB), saved with the other settings. */
+void gate_get_trims(int8_t out[GATE_RECEIVERS]);
+void gate_set_trims(const int8_t in[GATE_RECEIVERS]);
 
 /* Receivers (node_wire.h). Every pilot is scanned by one receiver: 0 = this board, 1..4 = a
  * receiver node on the I2C bus. The master keeps the assignment with the other settings. */

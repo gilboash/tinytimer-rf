@@ -25,6 +25,7 @@
 #define NW_SEATS        8
 #define NW_MAX_NODES    4      /* receivers 1..4 */
 #define NW_ADDR_BASE    0x10   /* receiver n answers at I2C address 0x10 + n */
+#define NW_GAIN_AUTO    255
 #define NW_PASSES       3      /* passes per response */
 
 #define NW_REQ_MAGIC    0xA5
@@ -59,6 +60,7 @@ typedef struct {
     nw_req_t hdr;       /* hdr.crc covers only the header */
     uint8_t  cfg_rev;   /* revision of this table (the node echoes what it applied) */
     uint16_t min_lap_ms;
+    uint8_t  gain;      /* radio gain index, NW_GAIN_AUTO = automatic: the same on every receiver */
     nw_seat_t seat[NW_SEATS];
     uint8_t  crc;       /* CRC-8 of the bytes before it, header included */
 } nw_req_cfg_t;
@@ -86,7 +88,7 @@ typedef struct {
 #pragma pack(pop)
 
 _Static_assert(sizeof(nw_req_t) == 6, "nw_req_t layout");
-_Static_assert(sizeof(nw_req_cfg_t) == 42, "nw_req_cfg_t layout");
+_Static_assert(sizeof(nw_req_cfg_t) == 43, "nw_req_cfg_t layout");
 _Static_assert(sizeof(nw_resp_t) == 39, "nw_resp_t layout");
 
 /* CRC-8, polynomial 0x07 (CRC-8/ATM), initial 0. */

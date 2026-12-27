@@ -25,6 +25,17 @@
     <div class="help"><b>Pair a gate:</b> press, then power on the gate (a gate that has never been paired joins by itself), or press <b>Accept pairing</b> on the gate's own page. Pair one set at a time. After pairing, this base and its gate only hear each other, so two sets can race at the same field. <b>Unpair</b> moves the gate and the base back to the open network. <b>Change region</b> moves both to the other band; the gate is moved first over LoRa, then the base follows when the gate confirms.</div>
   </section>
 
+  <section class="card c12" id="wifiCard" hidden>
+    <div class="row" style="justify-content:space-between"><h2 style="margin:0">WiFi hotspot</h2><span class="mono ink2" id="wifiNow"></span></div>
+    <div class="row" style="margin-top:10px">
+      <label class="field">Name<input id="wifiSsid" type="text" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false" style="width:240px"></label>
+      <label class="field">Channel<select id="wifiCh"></select></label>
+      <button id="wifiBtn" style="align-self:end">Apply</button>
+    </div>
+    <div class="muted" id="wifiMsg" style="margin-top:8px"></div>
+    <div class="help">The base's own open network that phones join for the race page. Give each base its own <b>name</b> when more than one is at the field. <b>Channel</b> 6 is the default; try 1 or 11 where WiFi is crowded. Channel 1 is needed for an HDZero goggles lap display. After a change every phone drops off: join the new name and open <b>http://192.168.4.1</b>. A running race carries on.</div>
+  </section>
+
   <section class="card c6">
     <div class="row" style="justify-content:space-between"><h2 style="margin:0">Signal strength at the base (dBm)</h2>
       <label class="check">Window <select id="win"><option value="120">2 min</option><option value="600" selected>10 min</option><option value="3600">1 h</option></select></label></div>
@@ -40,7 +51,13 @@
   <section class="card c12">
     <div class="row" style="justify-content:space-between"><h2 style="margin:0">Receivers</h2><span class="muted" id="rxCount"></span></div>
     <div id="rxList" style="margin-top:6px"></div>
-    <div class="help">Receiver 1 is the gate's own radio; receivers 2&ndash;5 are extra C5s on its I2C hub and appear here once the gate hears them. Each row shows the pilots that receiver scans and their level (start <b>Live levels</b> below to see it move). <b>Test pass</b> makes that receiver report a pass for the pilot, through the gate and LoRa to this page, and shows how long it took.</div>
+    <div class="row" style="margin-top:12px">
+      <button id="calRx" data-cal class="primary">Calibrate receivers</button>
+      <button id="calRxReset" data-cal>Clear trims</button>
+    </div>
+    <div class="muted" id="calRxMsg" style="margin-top:6px"></div>
+    <div class="help"><b>Calibrate receivers</b> is a one-time setup for a new gate (repeat it after changing an antenna): put one quad with its VTX at 25 mW, on any analog channel, about 1 m in front of the gate, keep every other VTX off, and press. The gate finds the channel, reads it on every receiver and trims them so the same signal gives the same level on all of them. Then enter and exit mean the same whichever receiver a pilot is on.</div>
+    <div class="help">Receiver 1 is the gate's own radio; receivers 2&ndash;4 are extra C5s on its I2C hub and appear here once the gate hears them. Each row shows the pilots that receiver scans and their level (start <b>Live levels</b> below to see it move). <b>Test pass</b> makes that receiver report a pass for the pilot, through the gate and LoRa to this page, and shows how long it took.</div>
   </section>
 
   <section class="card c12">
@@ -48,14 +65,18 @@
     <table style="margin-top:8px"><thead><tr><th>Pilot</th><th title="which C5 scans this pilot: the gate itself, or a receiver node on its I2C bus">Receiver</th><th>Channel</th><th class="num">Enter <span class="u2">dB</span></th><th class="num">Exit <span class="u2">dB</span></th><th>Gate has</th><th class="num" title="highest level seen while measuring noise">Noise <span class="u2">dB</span></th><th class="num" title="highest level seen while measuring the peak">Peak <span class="u2">dB</span></th><th></th></tr></thead>
     <tbody id="prows"></tbody></table>
     <div class="row" style="margin-top:12px">
-      <button id="calNoise">1. Measure noise</button>
-      <button id="calPeak">2. Measure peak</button>
-      <button id="calApply" class="primary" disabled>3. Fill suggested thresholds</button>
+      <button id="calAuto" data-cal class="primary" title="Every pilot flies through the gate once; the gate works out and sets the thresholds">Fly-by: all pilots</button>
       <button id="sendAll">Send all to gate</button>
       <button id="saveGate" title="Also store the settings in the gate's flash so it boots into them">Save on gate flash</button>
       <span class="muted" id="cmsg"></span>
     </div>
-    <div class="help"><b>Noise:</b> quads off or far away, press, wait ~7 s. <b>Peak:</b> press, then hold a powered quad in the gate (or fly through) for about 4 s &mdash; do each pilot in turn, or all together if they fly at once. Suggested thresholds sit 35% / 60% of the way from noise to peak. Settings are sent over LoRa and retried until the gate confirms; “Gate has” shows what the gate last reported (a status every 15 s). Channel off = pilot not scanned.</div>
+    <div class="muted" id="calAutoMsg" style="margin-top:6px"></div>
+    <div class="row" style="margin-top:12px"><span class="muted">By hand:</span>
+      <button id="calNoise">1. Measure noise</button>
+      <button id="calPeak">2. Measure peak</button>
+      <button id="calApply" disabled>3. Fill suggested thresholds</button>
+    </div>
+    <div class="help"><b>Fly-by</b> sets the thresholds for this track (calibrate the receivers once before, see above): press it for one pilot (in the row) or for all, and fly through the gate once, then away from it, within a minute. Start away from the gate. The gate takes the peak of the pass and the level for the rest of the time, sets enter and exit 60% / 35% of the way between them, and saves them. A pilot it does not see pass keeps the old thresholds.<br><b>Noise:</b> quads off or far away, press, wait ~7 s. <b>Peak:</b> press, then hold a powered quad in the gate (or fly through) for about 4 s &mdash; do each pilot in turn, or all together if they fly at once. Suggested thresholds sit 35% / 60% of the way from noise to peak. Settings are sent over LoRa and retried until the gate confirms; “Gate has” shows what the gate last reported (a status every 15 s). Channel off = pilot not scanned.</div>
   </section>
 
   <section class="card c12">
@@ -108,6 +129,7 @@ function render() {
     tile(b.cfg_tx, 'config confirmed') + (b.cfg_tx_fail ? tile(b.cfg_tx_fail, 'config not confirmed', 'var(--bad)') : '') + (b.errors && b.errors.length ? tile(b.errors.length, 'radio errors', 'var(--bad)') : '');
   gateHeard();
   pairUi();
+  wifiUi();
   rxCard();
 }
 
@@ -138,6 +160,23 @@ $('#regionBtn').onclick = () => {
   if (r === (App.base || {}).region) return;
   if (confirm(`Move the gate and this base to ${r === 'US915' ? 'US 915 MHz' : 'EU 868 MHz'}? Use the band allowed where you fly.`)) post('/api/lora/net', { region: r });
 };
+$('#wifiCh').innerHTML = Array.from({ length: 13 }, (_, i) => `<option value="${i + 1}">${i + 1}${i + 1 === 6 ? ' (default)' : i > 10 ? ' (not all phones)' : ''}</option>`).join('');
+let wifiShown = '';  // what the fields were last filled with: a base report must not wipe what is being typed
+function wifiUi() {
+  const w = App.base && App.base.wifi;
+  $('#wifiCard').hidden = !w;
+  if (!w) return;
+  $('#wifiNow').textContent = `${w.ssid} · channel ${w.ch}`;
+  const k = JSON.stringify([w.ssid, w.ch]);
+  if (k !== wifiShown) { wifiShown = k; $('#wifiSsid').value = w.ssid; $('#wifiCh').value = w.ch; }
+}
+$('#wifiBtn').onclick = async () => {
+  const w = App.base.wifi, ssid = $('#wifiSsid').value.trim(), ch = +$('#wifiCh').value;
+  if (ssid === w.ssid && ch === w.ch) { $('#wifiMsg').textContent = 'Nothing to change.'; return; }
+  if (!confirm(`Restart the hotspot as "${ssid}" on channel ${ch}? Every phone drops off and has to join it again.`)) return;
+  const r = await post('/api/settings', { wifi_ssid: ssid, wifi_ch: ch });
+  $('#wifiMsg').textContent = r && r.error ? r.error : `Restarting. Join "${ssid}" and open http://192.168.4.1`;
+};
 let gateText = '';
 function rxOnlineSet(st) {
   const s = new Set([0]);
@@ -157,6 +196,7 @@ function rxCard() {
     detail: r === 0 ? 'built into the gate, with the LoRa radio' : on.has(r) ? 'on the gate\'s I2C hub' : 'assigned pilots, but the gate does not hear this receiver',
   }));
   $('#rxCount').textContent = st ? `${on.size} connected` : 'no status from the gate yet';
+  rxCalNote($('#calRxMsg'), on.size);
   if (document.activeElement && document.activeElement.closest('#rxList')) return;
   $('#rxList').innerHTML = receiversHtml(list, liveLevel, true);
 }
@@ -201,7 +241,7 @@ function prows() {
       <td class="num"><input type="number" step="0.25" data-k="enter" value="${dbShow(sg ? sg[0] : p.enter)}"></td>
       <td class="num"><input type="number" step="0.25" data-k="exit" value="${dbShow(sg ? sg[1] : p.exit)}"></td>
       <td>${has}</td><td class="num">${calCell('noise', p.n)}</td><td class="num">${calCell('peak', p.n)}</td>
-      <td><button data-send>Send</button></td></tr>`;
+      <td><button data-send>Send</button> <button data-cal data-fly ${p.enabled && !calRun ? '' : 'disabled'}>Fly-by</button></td></tr>`;
   }).join('');
 }
 function rowBody(tr) {
@@ -221,7 +261,10 @@ $('#prows').addEventListener('change', e => {
   const n = +e.target.closest('tr').dataset.n;
   post('/api/pilot', { n, rx: +e.target.value }).then(r => { $('#cmsg').textContent = r.error || `P${n}: receiver sent to the gate`; e.target.blur(); });
 });
-$('#prows').addEventListener('click', e => { const tr = e.target.closest('tr'); if (tr && e.target.matches('[data-send]')) sendRow(tr); });
+$('#prows').addEventListener('click', e => { const tr = e.target.closest('tr'); if (tr && e.target.matches('[data-send]')) sendRow(tr); if (tr && e.target.matches('[data-fly]')) calStart('auto', +tr.dataset.n, $('#calAutoMsg')); });
+$('#calAuto').onclick = () => calStart('auto', 0, $('#calAutoMsg'));
+$('#calRx').onclick = () => calStart('rx', 0, $('#calRxMsg'));
+$('#calRxReset').onclick = () => { if (confirm('Clear the trims of all receivers?')) calStart('rxreset', 0, $('#calRxMsg')); };
 $('#sendAll').onclick = async () => { for (const tr of $('#prows').children) await sendRow(tr); $('#cmsg').textContent = 'all sent, waiting for the gate to confirm'; };
 $('#saveGate').onclick = async () => { await post('/api/gate/save'); $('#cmsg').textContent = 'save requested, sent to the gate'; };
 function cal(kind, btn) {
@@ -362,7 +405,7 @@ onMsg(m => {
   else if (m.type === 'link') charts();
   else if (m.type === 'levels' && m.d.live) { liveLast = Date.now(); lbuf.push([Date.now() / 1000, m.d.l.map((v, i) => Math.max(v, m.d.h ? m.d.h[i] : 0))]); if (lbuf.length > 400) lbuf.splice(0, 100); liveUi(); liveDraw(); }
   else if (m.type === 'cfg') { prows(); liveDraw(); }
-  else if (m.type === 'cal') { calReady(); prows(); }
+  else if (m.type === 'cal') { calReady(); prows(); rxCard(); }
 });
 setInterval(() => { liveUi(); render(); charts(); document.querySelectorAll('.u2').forEach(e => e.textContent = levelShort()); }, 1000);
 </script>

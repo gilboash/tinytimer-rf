@@ -120,10 +120,78 @@ function receiversHtml(list, level, canTest) {
     }).join('');
     return `<div style="padding:10px 0;border-top:1px solid var(--grid)">
       <div class="row" style="justify-content:space-between"><b>${rxName(x.r)}</b><span>${state}</span></div>
-      ${x.detail ? `<div class="muted mono" style="margin-top:2px">${x.detail}</div>` : ''}
+      ${x.detail ? `<div class="muted mono" style="margin-top:2px">${x.detail}${trimText(x.r)}</div>` : ''}
       ${rows || '<div class="muted" style="margin-top:6px">No pilots on this receiver. Pick it in the pilot table\'s Receiver column.</div>'}</div>`;
   }).join('');
 }
+// ----- calibration, on both the base page and the gate page -----
+const trimDb = v => (v > 0 ? '+' : '') + (v / 4).toFixed(2) + ' dB';
+function trimText(r) {
+  const c = App.cal && App.cal.rx, v = c && c.trim && c.trim[r];
+  return v ? ` · trim ${trimDb(v)}` : '';
+}
+function rxCalText(c) {
+  if (c.reset) return 'Trims cleared: every receiver reads its own raw level.';
+  if (!c.freq) return 'No transmitter found, nothing was changed. Is the VTX on, on an analog channel, and about 1 m from the gate?';
+  const bad = [], old = [], deaf = [];
+  const rows = c.raw.map((v, r) => {
+    if (!v) { if ((c.online >> r) & 1) old.push(rxName(r)); return ''; }
+    if (!((c.ok >> r) & 1)) { bad.push(rxName(r)); return `${rxName(r)}: ${(v / 4).toFixed(1)} dB, not trimmed`; }
+    if (c.trim[r] >= 24) deaf.push(rxName(r));  // 6 dB under the average
+    return `${rxName(r)}: ${(v / 4).toFixed(1)} dB, trim ${trimDb(c.trim[r])}`;
+  }).filter(Boolean);
+  return `Done at ${c.freq} MHz. ${rows.join(' · ')}.` + (bad.length ? ` ${bad.join(', ')} hears far less or more than the others: check its antenna.` : '') +
+    (deaf.length ? ` ${deaf.join(', ')} hears much less than the others: trimmed, but check its antenna and connector.` : '') +
+    (old.length ? ` ${old.join(', ')} gave no measurement: is it running the current firmware?` : '');
+}
+function flyText(c, pilot) {
+  const seen = [], none = [];
+  (App.cfg ? App.cfg.pilots : []).forEach(p => {
+    if (!p.enabled || (pilot && p.n !== pilot)) return;
+    const i = p.n - 1;
+    if (c.avg[i]) seen.push(`P${p.n} ${p.name}: quiet ${dbShow(c.lo[i]).toFixed(1)}, peak ${dbShow(c.hi[i]).toFixed(1)} dB`);
+    else none.push('P' + p.n);
+  });
+  return (seen.length ? `Thresholds set. ${seen.join(' · ')}.` : '') + (none.length ? ` No pass seen: ${none.join(', ')} (thresholds kept).` : '');
+}
+// The one-time setup of a new box: trims all at 0 on a gate with more than one receiver = not done yet.
+function rxCalNote(el, receivers) {
+  if (calRun || el.dataset.done) return;
+  const c = App.cal && App.cal.rx;
+  el.textContent = !c || !c.trim || receivers < 2 ? '' : c.trim.some(v => v) ? 'Calibrated. Repeat only after changing an antenna or a board.'
+    : 'Not calibrated yet. Do this once for a new gate, before setting thresholds with a fly-by.';
+}
+let calRun = null;   // { kind, pilot, seq (null: not known), el, end, timer }
+function calButtons(off) { document.querySelectorAll('[data-cal]').forEach(b => { b.disabled = off; }); }
+function calEnd(text) {
+  clearInterval(calRun.timer);
+  calRun.el.textContent = text;
+  calRun.el.dataset.done = '1';  // keep the result on screen
+  calRun = null;
+  calButtons(false);
+}
+/* kind: 'rx', 'rxreset' or 'auto' (pilot 0 = all). el shows the progress and the result. */
+async function calStart(kind, pilot, el) {
+  if (calRun) return;
+  const secs = kind === 'auto' ? 60 : kind === 'rx' ? 14 : 1;
+  const who = pilot ? App.cfg.pilots[pilot - 1].name : 'each pilot';
+  const run = calRun = { kind, pilot, seq: null, el, end: Date.now() + secs * 1000 };
+  const tick = () => {
+    const left = Math.ceil((run.end - Date.now()) / 1000);
+    if (left < -8) { calEnd('No answer from the gate. Is it on and linked?'); return; }
+    el.textContent = left <= 0 ? 'waiting for the result…' : kind === 'auto' ? `Fly ${who} through the gate once, then away from it… ${left} s` : `Measuring: keep the VTX on and still… ${left} s`;
+  };
+  calButtons(true); tick();
+  run.timer = setInterval(tick, 500);
+  const r = await post('/api/gate/cal', { kind, pilot });
+  if (calRun !== run) return;  // the result came before the reply
+  if (!r || r.error) calEnd((r && r.error) || 'could not start'); else run.seq = r.seq ?? null;
+}
+onMsg(m => {
+  if (m.type !== 'cal' || !calRun || m.d.kind !== (calRun.kind === 'auto' ? 'auto' : 'rx') || m.d.result === false) return;
+  if (calRun.seq != null && m.d.seq != null && calRun.seq !== m.d.seq) return;
+  calEnd(m.d.kind === 'rx' ? rxCalText(m.d) : flyText(m.d, calRun.pilot));
+});
 // A test pass: remember when it was asked for; the pass event for that pilot closes it.
 function rxTestStart(n, rerender) {
   rxTests[n] = { t: Date.now(), text: 'waiting…' };
