@@ -499,6 +499,13 @@ is stamped in the middle of the peak. Defaults are enter 16 dB / exit 8 dB. Cali
 quads off *Measure noise*, with a quad in the gate *Measure peak*, then *Fill suggested thresholds* sets them 60 % and
 35 % of the way from noise to peak.
 
+**Fly-by auto** (Base station page) does it in one press, after Chorus32's threshold setup: every scanned pilot flies
+through the gate once within 30 s. The gate takes the top of the noise while waiting (the highest level that stayed
+below the rise gate) as noise, and the top of the pass as peak. A pass starts after 3 samples in a row at least
+2 dB above that noise and is over after 3 samples in a row below halfway back; a rise under 4 dB is treated as noise.
+The page works out enter and exit from those two with the same 60 % / 35 % formula as the manual flow and sends them. A pilot whose pass was not seen is listed as such and keeps its
+thresholds. The gate answers early once every scanned pilot has flown.
+
 ## Where settings live
 
 In the **master's flash**: pilot names (12 bytes each), channels, thresholds, target laps, countdown, the hole-shot
@@ -507,6 +514,10 @@ only a cache and **adopt what the gate reports**. An edit is sent to the gate (U
 retried until confirmed) and shielded for 20 s from a stale report. A gate powered on its own therefore comes back
 as it was left, and every phone shows the same thing. Still per phone: round history, callout language and voice,
 beep, screen-awake.
+
+The base's **WiFi hotspot channel** (`wifi_ch`, 1-13, default 6, set on the Base station page) is kept in the base's
+flash. Use channel 1 for an ESP32 bridge that shows laps on HDZero goggles; phones may need to rejoin after a change. The
+computer server has no hotspot, so it does not have this setting.
 
 The **LoRa network and region** are kept by each board on its own (the gate in its flash, the base in its flash),
 set by pairing; see [Pairing](#pairing-a-gate-and-a-base).

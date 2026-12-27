@@ -100,13 +100,18 @@ static void post_done(AsyncWebServerRequest *r) {
     r->send(code, "application/json", resp);
 }
 
+// (Re)start the hotspot on the saved channel; calling it again on a running AP moves it.
+bool web_set_channel() {
+#ifdef AP_PASS
+    return WiFi.softAP(AP_SSID, AP_PASS, app_wifi_ch(), 0, 4);
+#else
+    return WiFi.softAP(AP_SSID, nullptr, app_wifi_ch(), 0, 4);
+#endif
+}
+
 void web_start() {
     WiFi.mode(WIFI_AP);
-#ifdef AP_PASS
-    WiFi.softAP(AP_SSID, AP_PASS, 6, 0, 4);
-#else
-    WiFi.softAP(AP_SSID, nullptr, 6, 0, 4);
-#endif
+    web_set_channel();
     IPAddress ip = WiFi.softAPIP();
     char b[96];
     snprintf(b, sizeof(b), "hotspot \"%s\" up, open http://%s", AP_SSID, ip.toString().c_str());

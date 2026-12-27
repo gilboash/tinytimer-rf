@@ -123,7 +123,7 @@ class App:
                            "net": None, "region": None, "pair_s": 0, "other_net": 0, "paired_gate": None,
                            "moved": None, "moving": False, "pair_until": 0}
         self.link = []  # [t, rssi, snr, kind] per packet the base heard
-        self.cal = {}   # "noise"/"peak" -> last calibration the gate sent over LoRa
+        self.cal = {}   # "noise"/"peak"/"auto" -> last calibration the gate sent over LoRa
         self.edit_t = {}      # (kind, n) -> time of the last local edit, see adopt()
         self.synced_rev = None
         self.sync_asked = 0.0
@@ -371,8 +371,8 @@ class App:
                 "e": sum(1 << i for i, v in enumerate(lv) if v), "live": True, "srv_t": now,
                 "dbfs": [None if v == 0 else round(level_to_dbfs(max(v, h)), 2) for v, h in zip(lv, hold)]}})
         elif ev == "cal":
-            kind = "peak" if d.get("kind") == 1 else "noise"
-            self.cal[kind] = {"kind": kind, "gate": d.get("gate"), "t": now, "lo": d["lo"], "avg": d["avg"], "hi": d["hi"]}
+            kind = {1: "peak", 2: "auto"}.get(d.get("kind"), "noise")
+            self.cal[kind] = {"kind": kind, "gate": d.get("gate"), "seq": d.get("seq"), "t": now, "lo": d["lo"], "avg": d["avg"], "hi": d["hi"]}
             self.hub.publish({"type": "cal", "d": self.cal[kind]})
         elif ev == "bad":
             bs["bad"] += 1
@@ -803,8 +803,8 @@ def make_handler(app):
                 if not line or not app.send_dev("base", line):
                     return self._send(409, {"error": "no base on USB"})
             elif path == "/api/gate/cal":
-                kind = "peak" if body.get("kind") == "peak" else "noise"
-                if not app.send_dev("base", f"CAL {kind} {int(body.get('secs', 4))}"):
+                kind = body.get("kind") if body.get("kind") in ("peak", "auto") else "noise"
+                if not app.send_dev("base", f"CAL {kind} {int(body.get('secs', 30 if kind == 'auto' else 4))}"):
                     return self._send(409, {"error": "no base on USB (calibration runs over LoRa)"})
             elif path == "/api/gate/live":
                 if not app.send_dev("base", f"LIVE {max(0, min(60, int(body.get('secs', 60))))}"):

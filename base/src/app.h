@@ -15,6 +15,10 @@ struct PassEntry {
     uint8_t peak, xp, xl;
 };
 
+#ifndef AP_CHANNEL
+#define AP_CHANNEL 6  // default hotspot channel; changed at runtime by the wifi_ch setting
+#endif
+int app_wifi_ch();
 void app_init();
 // Main loop task: race countdown, CFG queue, once-a-second housekeeping.
 void app_loop();
@@ -29,7 +33,7 @@ void app_rx_sync(uint8_t gate, uint8_t rev, uint8_t laps, uint8_t flags, uint8_t
                  const char names[LL_MAX_PILOTS][LL_NAME_LEN], const uint8_t rx[LL_MAX_PILOTS]);
 void app_rx_bad();
 void app_rx_live(uint8_t gate, const uint8_t level[LL_MAX_PILOTS], const uint8_t hold[LL_MAX_PILOTS], uint8_t crossing);
-void app_rx_cal(uint8_t gate, uint8_t kind, const uint8_t lo[LL_MAX_PILOTS], const uint8_t avg[LL_MAX_PILOTS],
+void app_rx_cal(uint8_t gate, uint8_t kind, uint16_t seq, const uint8_t lo[LL_MAX_PILOTS], const uint8_t avg[LL_MAX_PILOTS],
                 const uint8_t hi[LL_MAX_PILOTS]);
 void app_cfg_tx_result(bool ok);
 // Pairing (lap_link.h): the network in use, a pairing window's seconds left, frames heard from
@@ -45,7 +49,7 @@ void radio_send_name(uint8_t gate, uint8_t pilot, const char *name);
 void radio_send_set(uint8_t gate, uint8_t laps, uint8_t flags, uint8_t countdown, uint16_t min_lap_ms);
 void radio_request_sync(uint8_t gate);
 void radio_send_live(uint8_t gate, uint8_t secs);
-void radio_send_cal(uint8_t gate, uint8_t kind, uint8_t secs);
+void radio_send_cal(uint8_t gate, uint8_t kind, uint8_t secs, uint16_t seq);
 void radio_send_cfg(uint8_t gate, uint8_t pilot, uint16_t freq, uint8_t enter, uint8_t exit_, bool save);
 void radio_pair(unsigned secs);
 void radio_send_rxmap(uint8_t gate, const uint8_t rx[LL_MAX_PILOTS]);
@@ -59,4 +63,5 @@ int app_post(const String &path, JsonDocument &body, String &resp);
 
 // web.cpp
 void web_start();
+bool web_set_channel();  // (re)start the hotspot on app_wifi_ch()
 void web_publish(const String &json);  // one SSE message to every connected phone
