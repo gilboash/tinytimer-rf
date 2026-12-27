@@ -41,14 +41,14 @@
     <div id="rxList" style="margin-top:6px">no data (gate not on USB)</div>
     <div class="row" style="margin-top:12px"><button id="calRx" data-cal>Calibrate receivers</button><button id="calRxReset" data-cal>Clear trims</button></div>
     <div class="muted" id="calRxMsg" style="margin-top:6px"></div>
-    <div class="help">One VTX at 25 mW on any analog channel, about 1 m in front of the gate, all others off: the gate trims its receivers to read it the same.</div>
+    <div class="help">One-time setup for a new gate, or after changing an antenna. One VTX at 25 mW on any analog channel, about 1 m in front of the gate, all others off: the gate trims its receivers to read it the same.</div>
     <h2 style="margin-top:16px">This board's role</h2>
     <div class="row">
       <label class="field">Role<select id="roleSel"><option value="0">Receiver 1 · the gate (LoRa)</option><option value="1">Receiver 2</option><option value="2">Receiver 3</option><option value="3">Receiver 4</option><option value="4">Receiver 5</option></select></label>
       <button id="roleBtn" style="align-self:end">Set role and restart</button>
     </div>
     <div class="muted" id="roleMsg" style="margin-top:6px"></div>
-    <div class="help">Set this once per board while it is on USB. <b>Receiver 1</b> is the gate itself (the board with the LoRa module); it scans its own pilots and polls receivers 2&ndash;5 over I2C. Every other C5 gets the next free number and scans the pilots assigned to it in the <b>Receiver</b> column. <b>Test pass</b> makes a receiver report a pass for one of its pilots, end to end.</div>
+    <div class="help">Set this once per board while it is on USB. <b>Receiver 1</b> is the gate itself (the board with the LoRa module); it scans its own pilots and polls receivers 2&ndash;4 over I2C. Every other C5 gets the next free number and scans the pilots assigned to it in the <b>Receiver</b> column. <b>Test pass</b> makes a receiver report a pass for one of its pilots, end to end.</div>
   </section>
   <section class="card c6"><h2>LoRa</h2><div class="mono" id="loraInfo">no data</div><div class="mono muted" id="statusInfo" style="margin-top:8px"></div>
     <h2 style="margin-top:16px">Pairing</h2>
@@ -153,6 +153,7 @@ function nodeUi() {
         (nd.ago_ms >= 0 ? ` · last answer ${nd.ago_ms < 1000 ? nd.ago_ms + ' ms' : (nd.ago_ms / 1000).toFixed(0) + ' s'} ago` : ' · never answered') : '' };
   });
   $('#rxCount').textContent = `${on.size} connected`;
+  rxCalNote($('#calRxMsg'), on.size);
   if (document.activeElement && document.activeElement.closest('#rxList')) return;
   $('#rxList').innerHTML = receiversHtml(list, usbLevel, true);
 }

@@ -133,13 +133,15 @@ function trimText(r) {
 function rxCalText(c) {
   if (c.reset) return 'Trims cleared: every receiver reads its own raw level.';
   if (!c.freq) return 'No transmitter found, nothing was changed. Is the VTX on, on an analog channel, and about 1 m from the gate?';
-  const bad = [], old = [];
+  const bad = [], old = [], deaf = [];
   const rows = c.raw.map((v, r) => {
     if (!v) { if ((c.online >> r) & 1) old.push(rxName(r)); return ''; }
     if (!((c.ok >> r) & 1)) { bad.push(rxName(r)); return `${rxName(r)}: ${(v / 4).toFixed(1)} dB, not trimmed`; }
+    if (c.trim[r] >= 24) deaf.push(rxName(r));  // 6 dB under the average
     return `${rxName(r)}: ${(v / 4).toFixed(1)} dB, trim ${trimDb(c.trim[r])}`;
   }).filter(Boolean);
   return `Done at ${c.freq} MHz. ${rows.join(' · ')}.` + (bad.length ? ` ${bad.join(', ')} hears far less or more than the others: check its antenna.` : '') +
+    (deaf.length ? ` ${deaf.join(', ')} hears much less than the others: trimmed, but check its antenna and connector.` : '') +
     (old.length ? ` ${old.join(', ')} gave no measurement: is it running the current firmware?` : '');
 }
 function flyText(c, pilot) {
@@ -152,11 +154,19 @@ function flyText(c, pilot) {
   });
   return (seen.length ? `Thresholds set. ${seen.join(' · ')}.` : '') + (none.length ? ` No pass seen: ${none.join(', ')} (thresholds kept).` : '');
 }
+// The one-time setup of a new box: trims all at 0 on a gate with more than one receiver = not done yet.
+function rxCalNote(el, receivers) {
+  if (calRun || el.dataset.done) return;
+  const c = App.cal && App.cal.rx;
+  el.textContent = !c || !c.trim || receivers < 2 ? '' : c.trim.some(v => v) ? 'Calibrated. Repeat only after changing an antenna or a board.'
+    : 'Not calibrated yet. Do this once for a new gate, before setting thresholds with a fly-by.';
+}
 let calRun = null;   // { kind, pilot, seq (null: not known), el, end, timer }
 function calButtons(off) { document.querySelectorAll('[data-cal]').forEach(b => { b.disabled = off; }); }
 function calEnd(text) {
   clearInterval(calRun.timer);
   calRun.el.textContent = text;
+  calRun.el.dataset.done = '1';  // keep the result on screen
   calRun = null;
   calButtons(false);
 }

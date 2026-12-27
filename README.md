@@ -342,7 +342,8 @@ flash).
 ### Later reflashes
 
 Same rule: **unplug that board's hub cable at the hub end**, flash it over USB, check its role, plug the cable back in.
-A single C5 gate with no receivers can be flashed any time.
+A single C5 gate with no receivers can be flashed any time. The master and its receivers must run the same firmware
+version: a receiver left on an older one shows as *not answering*.
 
 ### If the upload cannot connect (download mode)
 
@@ -366,9 +367,9 @@ the computer-side server (`.venv/bin/python server/lapserver.py`) finds the mast
 3. The first status packet from the gate arrives within 15 seconds; the page shows the gate's pilots and settings
    and, in the **Receivers** card, every receiver on the hub.
 4. **Race page:** tick the pilots who are flying, type their names (they are saved in the gate), pick their channels.
-5. **With receivers:** choose who scans which pilot, see [Splitting the pilots over the receivers](#splitting-the-pilots-over-the-receivers).
+5. **With receivers:** calibrate them once for the new gate, see [Levels and thresholds](#levels-and-thresholds), and choose who scans which pilot, see [Splitting the pilots over the receivers](#splitting-the-pilots-over-the-receivers).
 6. Press **Start** and fly. Each pass is beeped and called out, and appears in the standings and lap table.
-7. If a pilot reads too eagerly or not at all, open the **Base station** page and calibrate (below).
+7. Set each pilot's thresholds for the track with a **Fly-by** on the **Base station** page (below).
 
 A freshly flashed gate and base talk to each other straight away on the **open network**. That is fine with one
 set at the field. To keep two sets apart, or before you hand a set to someone else, **pair** them (next section).
@@ -459,8 +460,8 @@ reflash **both** boards.
 ### Base station page (`/base`)
 
 Link health (RSSI and SNR charts, packet counters), **Pairing** (network, region, pair / unpair), the table of pilots with their channel, enter and exit thresholds
-and a **Gate has** column that says whether the gate agrees with what you set, **calibration** (*Measure noise* with
-the quads off, *Measure peak* with a quad held in the gate, *Fill suggested thresholds*, *Send all*), a **Live levels
+and a **Gate has** column that says whether the gate agrees with what you set, **calibration** (*Calibrate receivers* once per gate,
+*Fly-by* per track, see [Levels and thresholds](#levels-and-thresholds)), a **Live levels
 over LoRa** graph, and the passes the base has received.
 
 ### Gate debug page (`/gate`, needs the gate on a computer's USB)
@@ -495,20 +496,33 @@ capture. Absolute noise floors differ by several dB between channels, SNR does n
 every pilot and follows gain changes. The pages show and accept **dB**.
 
 A crossing **starts** when the smoothed level reaches **enter** and **ends** when it falls below **exit**; the pass
-is stamped in the middle of the peak. Defaults are enter 16 dB / exit 8 dB. Calibrate for the real setup: with the
-quads off *Measure noise*, with a quad in the gate *Measure peak*, then *Fill suggested thresholds* sets them 60 % and
-35 % of the way from noise to peak.
+is stamped in the middle of the peak. Defaults are enter 16 dB / exit 8 dB. Set up a gate in two steps:
 
-**Fly-by auto** (Base station page) does it in one press, after Chorus32's threshold setup: every scanned pilot flies
-through the gate once within 30 s. The gate takes the top of the noise while waiting (the highest level that stayed
-below the rise gate) as noise, and the top of the pass as peak. A pass starts after 3 samples in a row at least
-2 dB above that noise and is over after 3 samples in a row below halfway back; a rise under 4 dB is treated as noise.
-The page works out enter and exit from those two with the same 60 % / 35 % formula as the manual flow and sends them. A pilot whose pass was not seen is listed as such and keeps its
-thresholds. The gate answers early once every scanned pilot has flown.
+**1. Once per gate: calibrate the receivers.** Antennas, cables and boards differ, so the same quad reads a few dB
+apart on different receivers. Put one quad with its VTX at **25 mW**, on any analog channel, about 1 m in front of the
+gate, turn every other VTX off, and press **Calibrate receivers** on the Base station page (or the Gate debug page). In
+about 14 s the gate finds the channel, reads it on every receiver at the same time and gives each one a **trim** that
+brings it to their average. From then on enter and exit mean the same whichever receiver a pilot is on. With no VTX on,
+nothing is changed. The trims are kept in the master's flash; repeat this after changing an antenna or a board. (This is
+Chorus32's "Calibrate RSSI", done against the average instead of a fixed scale.)
+
+**2. Per track: fly-by.** Press **Fly-by** in a pilot's row (or **Fly-by: all pilots**), start away from the gate, and
+fly through it once and away again within a minute. The gate takes the peak of the pass, and the level the pilot
+stayed under for three quarters of the time as quiet, and sets enter and exit 60 % and 35 % of the way between them. It
+sets and saves them itself, so it does not matter if the phone goes to sleep. A pass has to stand 10 dB above quiet and
+end; a stronger one later in the minute replaces it, and another pilot's signal leaking in is ignored. A pilot that was
+not seen keeps the old thresholds.
+
+By hand instead: with the quads off *Measure noise*, with a quad in the gate *Measure peak*, then *Fill suggested
+thresholds* uses the same 60 % and 35 %.
+
+**Radio gain.** All receivers scan at gain 25, which the master sends them. A receiver that is overloaded reads *lower*,
+not higher, so more gain makes a close pass look worse. If your pilots fly high power very close to the gate, try `GAIN
+MANUAL 15` and then `CONFIG SAVE` on the master's terminal (10 steps are about 12 dB), and redo the fly-by.
 
 ## Where settings live
 
-In the **master's flash**: pilot names (12 bytes each), channels, thresholds, target laps, countdown, the hole-shot
+In the **master's flash**: pilot names (12 bytes each), channels, thresholds, receiver trims, target laps, countdown, the hole-shot
 option and the minimum lap time, saved a couple of seconds after any change. The base and the computer server keep
 only a cache and **adopt what the gate reports**. An edit is sent to the gate (USB if attached, else over LoRa,
 retried until confirmed) and shielded for 20 s from a stale report. A gate powered on its own therefore comes back
@@ -562,6 +576,7 @@ set by pairing; see [Pairing](#pairing-a-gate-and-a-base).
 | `docs/upstream/` | Widscan58's own notes (RF details, gain, flashing quirks) |
 | `gate/src/node/` | receivers: the protocol logic (`node_proto.c`) and the I2C master/slave glue (`node_link.c`) |
 | `tests/lap_filter_test.c` | host test behind the EMA-filter default |
+| `tests/cal_test.c` | host test of the fly-by detection and the receiver trims |
 | `tests/node_proto_test.c` | host test of the receiver protocol over a lossy simulated bus |
 
 LoRa radio settings: 868.1 MHz / BW 250 kHz (EU) or 915.0 MHz / BW 500 kHz (US), SF7, CR 4/5, sync word 0x12,

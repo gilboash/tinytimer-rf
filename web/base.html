@@ -54,7 +54,7 @@
       <button id="calRxReset" data-cal>Clear trims</button>
     </div>
     <div class="muted" id="calRxMsg" style="margin-top:6px"></div>
-    <div class="help"><b>Calibrate receivers</b> once after building the gate, or after changing an antenna: put one quad with its VTX at 25 mW, on any analog channel, about 1 m in front of the gate, keep every other VTX off, and press. The gate finds the channel, reads it on every receiver and trims them so the same signal gives the same level on all of them. Then enter and exit mean the same whichever receiver a pilot is on.</div>
+    <div class="help"><b>Calibrate receivers</b> is a one-time setup for a new gate (repeat it after changing an antenna): put one quad with its VTX at 25 mW, on any analog channel, about 1 m in front of the gate, keep every other VTX off, and press. The gate finds the channel, reads it on every receiver and trims them so the same signal gives the same level on all of them. Then enter and exit mean the same whichever receiver a pilot is on.</div>
     <div class="help">Receiver 1 is the gate's own radio; receivers 2&ndash;4 are extra C5s on its I2C hub and appear here once the gate hears them. Each row shows the pilots that receiver scans and their level (start <b>Live levels</b> below to see it move). <b>Test pass</b> makes that receiver report a pass for the pilot, through the gate and LoRa to this page, and shows how long it took.</div>
   </section>
 
@@ -74,7 +74,7 @@
       <button id="calPeak">2. Measure peak</button>
       <button id="calApply" disabled>3. Fill suggested thresholds</button>
     </div>
-    <div class="help"><b>Fly-by</b> sets the thresholds for this track: press it for one pilot (in the row) or for all, and fly through the gate once, then away from it, within a minute. Start away from the gate. The gate takes the peak of the pass and the level for the rest of the time, sets enter and exit 60% / 35% of the way between them, and saves them. A pilot it does not see pass keeps the old thresholds.<br><b>Noise:</b> quads off or far away, press, wait ~7 s. <b>Peak:</b> press, then hold a powered quad in the gate (or fly through) for about 4 s &mdash; do each pilot in turn, or all together if they fly at once. Suggested thresholds sit 35% / 60% of the way from noise to peak. Settings are sent over LoRa and retried until the gate confirms; “Gate has” shows what the gate last reported (a status every 15 s). Channel off = pilot not scanned.</div>
+    <div class="help"><b>Fly-by</b> sets the thresholds for this track (calibrate the receivers once before, see above): press it for one pilot (in the row) or for all, and fly through the gate once, then away from it, within a minute. Start away from the gate. The gate takes the peak of the pass and the level for the rest of the time, sets enter and exit 60% / 35% of the way between them, and saves them. A pilot it does not see pass keeps the old thresholds.<br><b>Noise:</b> quads off or far away, press, wait ~7 s. <b>Peak:</b> press, then hold a powered quad in the gate (or fly through) for about 4 s &mdash; do each pilot in turn, or all together if they fly at once. Suggested thresholds sit 35% / 60% of the way from noise to peak. Settings are sent over LoRa and retried until the gate confirms; “Gate has” shows what the gate last reported (a status every 15 s). Channel off = pilot not scanned.</div>
   </section>
 
   <section class="card c12">
@@ -187,6 +187,7 @@ function rxCard() {
     detail: r === 0 ? 'built into the gate, with the LoRa radio' : on.has(r) ? 'on the gate\'s I2C hub' : 'assigned pilots, but the gate does not hear this receiver',
   }));
   $('#rxCount').textContent = st ? `${on.size} connected` : 'no status from the gate yet';
+  rxCalNote($('#calRxMsg'), on.size);
   if (document.activeElement && document.activeElement.closest('#rxList')) return;
   $('#rxList').innerHTML = receiversHtml(list, liveLevel, true);
 }
