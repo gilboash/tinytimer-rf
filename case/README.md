@@ -71,3 +71,32 @@ then `python3 case/gate_case.py`):
 5. Put the lid on (its tubes land on the hub's corners) and screw it on.
 6. Screw the antennas on outside and point the 5.8 GHz ones the same way. Only the gate's USB-C carries power in
    use (see the warnings in the main README).
+
+## Gate funnel (optional, first draft, not printed or measured yet)
+
+![funnel](out/funnel_preview.png)
+
+A foil-covered funnel for a gate that stands on the ground beside the opening: the receivers hear the quads in the
+opening and much less of the rest of the track. The gate case slides in from behind as it is. Model: `gate_funnel.py`,
+105 × 204 × 147 mm plus two stands that tilt it 30–45° up.
+
+| Print | File | Notes |
+|---:|---|---|
+| 1 | `out/funnel_body.stl` | mouth down, no supports; needs a bed of at least 210 mm |
+| 3 | `out/funnel_card.stl` | the dividers |
+| 4 | `out/funnel_antenna_table.stl` | one per 5.8 GHz antenna |
+| 1 + 1 | `out/funnel_stand.stl`, `out/funnel_stand_mirrored.stl` | four M4 × 12 screws; holes in the feet for tent pegs |
+
+1. Cover the inside of the funnel and its back plate with aluminium foil (spray glue), and both sides of the three cards.
+   Overlap every seam by 1 cm and fold the foil over the mouth's edge. Keep foil out of the bay behind.
+2. Slide the cards into their ribs from the mouth, so that their foil touches the walls' foil.
+3. Stick each flat antenna on a table, all turned the same way, pass its lead through the cell's hole and push the
+   table's pegs through the foil into the back plate. The antenna must sit 15 mm in front of the foil and touch it nowhere.
+4. Plug the leads into the boards, slide the case in with its antenna holes towards the funnel and the master (one
+   dot) at the top, and hold it with a hook-and-loop strap through the slots.
+5. **Leave the LoRa antenna outside**, out of the open end of the bay.
+6. Quads now read stronger: try `GAIN MANUAL 15` and `CONFIG SAVE`, then calibrate the receivers with the VTX in the
+   middle of the opening and redo the fly-bys.
+
+Measure first: `TABLE_X`, `TABLE_Y` (34 × 40 mm, the largest antenna that fits) and your leads' length. `MOUTH_X` sets the
+beam along the flight path: 100 mm is about 35°, a smaller mouth is wider.
