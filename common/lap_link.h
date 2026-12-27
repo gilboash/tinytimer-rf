@@ -19,7 +19,7 @@
 
 #define LL_VERSION       4   /* 2: every frame starts with the network byte (see Pairing);
                               * 3: receivers per pilot (RXMAP, SYNC.rx, STATUS.nodes);
-                              * 4: cal kind AUTO (2) */
+                              * 4: fly-by and receiver calibration (CAL.pilots, RXCAL, SYNC.trim) */
 #define LL_MAX_PILOTS    8
 
 /* Pairing. Every LoRa frame is one network byte followed by one of the packets below, and a
@@ -62,6 +62,8 @@ static inline const char *ll_region_name(uint8_t r) { return r == LL_REGION_US91
 #define LL_MAGIC_NET     'W' /* base -> gate: move to this network / region (ACKed like CFG) */
 #define LL_MAGIC_RXMAP   'X' /* base -> gate: which receiver scans each pilot (ACKed like CFG) */
 #define LL_MAGIC_SIM     'Z' /* base -> gate: a test pass for a pilot, through its receiver (ACKed) */
+
+#define LL_MAGIC_RXCAL   'B' /* gate -> base: the receiver calibration's result    */
 
 #define LL_PASSES_PER_PACKET 3
 
@@ -136,8 +138,9 @@ typedef struct {
     uint8_t  version;
     uint8_t  gate_id;   /* 0xFF = every gate */
     uint16_t seq;
-    uint8_t  kind;      /* LL_CAL_NOISE, LL_CAL_PEAK or LL_CAL_AUTO (echoed in the result) */
-    uint8_t  secs;      /* 1..10, 1..30 for LL_CAL_AUTO */
+    uint8_t  kind;      /* LL_CAL_* (echoed in the result) */
+    uint8_t  secs;      /* 1..10, up to LL_CAL_AUTO_MAX_S for LL_CAL_AUTO */
+    uint8_t  pilots;    /* LL_CAL_AUTO: bit n-1 = pilot n, 0 = every scanned pilot */
 } ll_cal_req_t;
 
 typedef struct {
@@ -148,6 +151,22 @@ typedef struct {
     uint8_t  kind;
     uint8_t  lo[LL_MAX_PILOTS], avg[LL_MAX_PILOTS], hi[LL_MAX_PILOTS]; /* 0 = pilot not scanned */
 } ll_cal_res_t;
+
+/* The answer to LL_CAL_RX and LL_CAL_RX_RESET: what each receiver (0 = the gate itself, 1..4 =
+ * node) read from the same transmitter, and the trim that makes them agree (level codes, 0.25 dB). */
+#define LL_RECEIVERS 5
+typedef struct {
+    uint8_t  magic;     /* LL_MAGIC_RXCAL */
+    uint8_t  version;
+    uint8_t  gate_id;
+    uint16_t seq;       /* the request's seq */
+    uint8_t  kind;
+    uint16_t freq_mhz;  /* where the transmitter was found, 0 = none found: nothing was changed */
+    uint8_t  raw[LL_RECEIVERS];   /* mean level without a trim, 0 = none */
+    int8_t   trim[LL_RECEIVERS];  /* in use now */
+    uint8_t  ok;        /* bit per receiver: measured and trimmed */
+    uint8_t  online;    /* bit per receiver: connected (and raw 0: its firmware is too old for this) */
+} ll_rxcal_t;
 
 /* Live levels over LoRa, for tuning thresholds and watching the signal without a USB
  * cable. The base asks for `secs` seconds (0 = stop, refreshed by asking again; the gate
@@ -215,6 +234,7 @@ typedef struct {
     uint16_t min_lap_ms;
     char     name[LL_MAX_PILOTS][LL_NAME_LEN];
     uint8_t  rx[LL_MAX_PILOTS];  /* receiver per pilot: 0 = the gate itself, 1..4 = node */
+    int8_t   trim[LL_RECEIVERS]; /* receiver trims, see ll_rxcal_t */
 } ll_sync_pkt_t;
 
 typedef struct {
@@ -262,11 +282,15 @@ typedef struct {
 
 #define LL_CAL_NOISE 0
 #define LL_CAL_PEAK  1
-/* Fly-by: per pilot the gate waits for one pass and answers lo = the top of the noise before it,
- * hi = peak of the pass, avg = 1 if the pass was seen to the end, 0 if not (no pass, or
- * the window ran out first: lo/hi are then only what was seen). Replies early once every
- * scanned pilot is done. */
+/* Fly-by: each pilot flies through the gate once. The gate sets the thresholds of every pilot it
+ * saw pass and answers lo = its quiet level, hi = the pass's peak, avg = 1 if the pass was
+ * seen and the thresholds were set, 0 if not. Ends early once every pilot asked for is done. */
 #define LL_CAL_AUTO  2
+#define LL_CAL_AUTO_MAX_S 60
+/* Receivers: one transmitter, on any channel, near the gate. The gate finds it, reads it on every
+ * receiver and trims them to their average. Answered with an ll_rxcal_t. */
+#define LL_CAL_RX       3
+#define LL_CAL_RX_RESET 4  /* all trims back to 0 */
 
 #define LL_CFG_SAVE 0x01
 
@@ -275,14 +299,15 @@ _Static_assert(sizeof(ll_pass_pkt_t) == 49, "ll_pass_pkt_t layout");
 _Static_assert(sizeof(ll_ack_pkt_t) == 8, "ll_ack_pkt_t layout");
 _Static_assert(sizeof(ll_status_pkt_t) == 48, "ll_status_pkt_t layout");
 _Static_assert(sizeof(ll_cfg_pkt_t) == 11, "ll_cfg_pkt_t layout");
-_Static_assert(sizeof(ll_cal_req_t) == 7, "ll_cal_req_t layout");
+_Static_assert(sizeof(ll_cal_req_t) == 8, "ll_cal_req_t layout");
 _Static_assert(sizeof(ll_cal_res_t) == 30, "ll_cal_res_t layout");
+_Static_assert(sizeof(ll_rxcal_t) == 20, "ll_rxcal_t layout");
 _Static_assert(sizeof(ll_live_req_t) == 6, "ll_live_req_t layout");
 _Static_assert(sizeof(ll_live_pkt_t) == 22, "ll_live_pkt_t layout");
 _Static_assert(sizeof(ll_name_pkt_t) == 18, "ll_name_pkt_t layout");
 _Static_assert(sizeof(ll_set_pkt_t) == 10, "ll_set_pkt_t layout");
 _Static_assert(sizeof(ll_syncreq_pkt_t) == 5, "ll_syncreq_pkt_t layout");
-_Static_assert(sizeof(ll_sync_pkt_t) == 115, "ll_sync_pkt_t layout");
+_Static_assert(sizeof(ll_sync_pkt_t) == 120, "ll_sync_pkt_t layout");
 _Static_assert(sizeof(ll_rxmap_pkt_t) == 13, "ll_rxmap_pkt_t layout");
 _Static_assert(sizeof(ll_sim_pkt_t) == 6, "ll_sim_pkt_t layout");
 _Static_assert(sizeof(ll_pair_pkt_t) == 6, "ll_pair_pkt_t layout");

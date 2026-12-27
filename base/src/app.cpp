@@ -140,11 +140,14 @@ static void clip_name(char *dst, const char *src) {
 
 struct LiveReq { uint8_t gate, secs; };
 static std::vector<LiveReq> live_q;
-struct CalReq { uint8_t gate, kind, secs; uint16_t seq; };
+struct CalReq { uint8_t gate, kind, secs, pilots; uint16_t seq; };
 static std::vector<CalReq> cal_q;
 struct CalRes { bool have = false; double t = 0; uint16_t seq = 0; uint8_t gate = 0, lo[8], avg[8], hi[8]; };
 static CalRes cal_res[3];
 static void cal_to_json(JsonObject o, const CalRes &c, int kind);
+// Receiver trims: from the gate's sync, and the last receiver calibration's result (seq 0 = none yet)
+static struct { bool have; double t; ll_rxcal_t r; } rxcal;
+static void rxcal_to_json(JsonObject o, bool result = false);  // result: a run just ended, not only the trims in use
 
 static double mono() { return esp_timer_get_time() / 1e6; }
 static bool g_snr = false;  // gate reports SNR codes (dB above noise) instead of RSSI
@@ -398,6 +401,7 @@ String app_snapshot() {
     if (cal_res[0].have) cal_to_json(cl["noise"].to<JsonObject>(), cal_res[0], 0);
     if (cal_res[1].have) cal_to_json(cl["peak"].to<JsonObject>(), cal_res[1], 1);
     if (cal_res[2].have) cal_to_json(cl["auto"].to<JsonObject>(), cal_res[2], 2);
+    if (rxcal.have) rxcal_to_json(cl["rx"].to<JsonObject>());
     d["now"] = mono();
     d["sim"] = false;
     d["local"] = true;
@@ -638,9 +642,60 @@ void app_rx_status(uint8_t gate, uint32_t gate_ms, float rssi, float snr, uint16
     publish_base();
 }
 
-void app_rx_sync(uint8_t gate, uint8_t rev, uint8_t laps, uint8_t flags, uint8_t countdown, uint16_t min_lap_ms,
-                 const char names_in[8][LL_NAME_LEN], const uint8_t rx_in[8]) {
+static void rxcal_to_json(JsonObject o, bool result) {
+    const ll_rxcal_t &r = rxcal.r;
+    o["kind"] = "rx";
+    o["result"] = result;
+    o["seq"] = r.seq;
+    o["reset"] = r.kind == LL_CAL_RX_RESET;
+    o["t"] = rxcal.t;
+    o["freq"] = r.freq_mhz;
+    o["ok"] = r.ok;
+    o["online"] = r.online;
+    JsonArray raw = o["raw"].to<JsonArray>(), trim = o["trim"].to<JsonArray>();
+    for (int i = 0; i < LL_RECEIVERS; i++) {
+        raw.add(r.raw[i]);
+        trim.add(r.trim[i]);
+    }
+}
+
+static void publish_rxcal(bool result) {
+    JsonDocument d;
+    d["type"] = "cal";
+    rxcal_to_json(d["d"].to<JsonObject>(), result);
+    publish(d);
+}
+
+void app_rx_rxcal(const ll_rxcal_t &r) {
     Lock l;
+    rxcal.have = true;
+    rxcal.t = mono();
+    rxcal.r = r;
+    publish_rxcal(true);
+    app_term("base", r.kind == LL_CAL_RX_RESET ? "receiver trims cleared" : r.freq_mhz ? "receivers calibrated" : "receiver calibration: no transmitter found");
+}
+
+uint16_t app_start_cal(uint8_t kind, unsigned secs, unsigned pilot) {
+    Lock l;
+    static uint16_t seq = esp_random();  // random start: the gate ignores the seq it ran last
+    if (!++seq) ++seq;
+    unsigned max_s = kind == LL_CAL_AUTO ? LL_CAL_AUTO_MAX_S : 10;
+    if (cal_q.size() < 4)
+        cal_q.push_back({gate_id(), kind, (uint8_t)(secs > max_s ? max_s : secs), (uint8_t)(pilot ? 1u << (pilot - 1) : 0), seq});
+    static const char *const what[] = {"calibrate: measure noise", "calibrate: measure peak", "calibrate: fly-by",
+                                       "calibrate: receivers", "calibrate: clear the receiver trims"};
+    app_term("tx:base", what[kind]);
+    return seq;
+}
+
+void app_rx_sync(uint8_t gate, uint8_t rev, uint8_t laps, uint8_t flags, uint8_t countdown, uint16_t min_lap_ms,
+                 const char names_in[8][LL_NAME_LEN], const uint8_t rx_in[8], const int8_t trim[LL_RECEIVERS]) {
+    Lock l;
+    if (!rxcal.have || memcmp(rxcal.r.trim, trim, sizeof(rxcal.r.trim))) {
+        rxcal.have = true;
+        memcpy(rxcal.r.trim, trim, sizeof(rxcal.r.trim));
+        publish_rxcal(false);
+    }
     bool changed = false;
     if (!just_edited(rx_edit_ms))
         for (int i = 0; i < 8; i++)
@@ -722,6 +777,9 @@ void app_rx_cal(uint8_t gate, uint8_t kind, uint16_t seq, const uint8_t lo[8], c
     memcpy(c.lo, lo, 8);
     memcpy(c.avg, avg, 8);
     memcpy(c.hi, hi, 8);
+    if (kind == LL_CAL_AUTO)  // the gate has set these thresholds: take them from its next status
+        for (int i = 0; i < 8; i++)
+            if (avg[i]) edit_ms[i] = 0;
     JsonDocument d;
     d["type"] = "cal";
     cal_to_json(d["d"].to<JsonObject>(), c, kind);
@@ -798,7 +856,7 @@ void app_loop() {
         if (!live_q.empty()) { lreq = live_q.front(); live_q.erase(live_q.begin()); have_live = true; }
     }
     if (have_live) radio_send_live(lreq.gate, lreq.secs);
-    if (have_cal) radio_send_cal(creq.gate, creq.kind, creq.secs, creq.seq);
+    if (have_cal) radio_send_cal(creq.gate, creq.kind, creq.secs, creq.pilots, creq.seq);
     uint8_t rxmap[8];
     bool have_rxmap = false;
     {
@@ -947,14 +1005,12 @@ int app_post(const String &path, JsonDocument &body, String &resp) {
         return 409;
     } else if (path == "/api/gate/cal") {
         String kind = body["kind"] | "noise";
-        bool fly = kind == "auto";
-        int secs = constrain(body["secs"] | (fly ? 30 : 4), 1, fly ? 30 : 10);
-        static uint16_t cal_seq = esp_random();  // random start: the gate ignores a seq it already ran
-        uint16_t seq = ++cal_seq;
-        uint8_t k = fly ? LL_CAL_AUTO : kind == "peak" ? LL_CAL_PEAK : LL_CAL_NOISE;
-        if (cal_q.size() < 4) cal_q.push_back({gate_id(), k, (uint8_t)secs, seq});
-        app_term("tx:base", fly ? "calibrate: fly-by auto" : kind == "peak" ? "calibrate: measure peak" : "calibrate: measure noise");
-        resp = "{\"ok\":true,\"secs\":" + String(secs) + ",\"seq\":" + String(seq) + "}";
+        uint8_t k = kind == "auto" ? LL_CAL_AUTO : kind == "rx" ? LL_CAL_RX : kind == "rxreset" ? LL_CAL_RX_RESET : kind == "peak" ? LL_CAL_PEAK : LL_CAL_NOISE;
+        int pilot = body["pilot"] | 0;
+        if (pilot < 0 || pilot > 8) { resp = "{\"error\":\"pilot 0-8\"}"; return 400; }
+        if (k >= LL_CAL_AUTO && (race.state == STAGING || race.state == RACING)) { resp = "{\"error\":\"not during a race\"}"; return 409; }
+        uint16_t seq = app_start_cal(k, max(0, body["secs"] | 0), pilot);
+        resp = "{\"ok\":true,\"seq\":" + String(seq) + "}";
     } else if (path == "/api/gate/live") {
         int secs = constrain(body["secs"] | 60, 0, 60);
         if (live_q.size() < 4) live_q.push_back({gate_id(), (uint8_t)secs});

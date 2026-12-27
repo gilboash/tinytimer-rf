@@ -4,6 +4,7 @@ set(sources
     "proto/link.c"
     "proto/commands.c"
     "gate/gate.c"
+    "gate/calib.c"
     "gate/gate_io.c"
     "gate/lora_link.cpp"
     "node/node_proto.c"

@@ -1,5 +1,6 @@
 /* GPL-3.0-or-later. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
@@ -11,6 +12,7 @@
 #include "lap.h"
 #include "cal.h"
 #include "radio.h"
+#include "node_wire.h"
 #include "frames.h"
 
 /* Before the dashboard sets thresholds. Level codes are 0.25 dB: in SNR mode (the
@@ -21,7 +23,7 @@
 #define DEFAULT_MIN_LAP_MS 3000
 #define NVS_NAMESPACE "gate"
 #define NVS_KEY_CFG "cfg"
-#define SAVED_VERSION 4 /* 4 adds the receiver per pilot, 3 names and race options; 2 and 1 (RSSI-scale thresholds, dropped) still load */
+#define SAVED_VERSION 5 /* 5 adds the receiver trims, 4 the receiver per pilot, 3 names and race options; 2 and 1 (RSSI-scale thresholds, dropped) still load */
 
 static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED; /* seats: scanner vs command task */
 /* On the heap: the median windows (~5 KB) don't fit in the C5's static RAM
@@ -36,7 +38,6 @@ static struct {
     uint8_t rp;          /* recent peak: the filtered level with a ~100 ms decay, for cross-seat comparison */
     uint8_t cal_lo, cal_hi; /* calibration window */
     uint32_t cal_sum, cal_n;
-    cal_auto_t cal_fb;      /* fly-by calibration */
     bool have_prev;
     uint32_t prev_pass_ms;
     lap_seat_t lap;
@@ -53,7 +54,17 @@ static QueueHandle_t passes;
 static char names[GATE_SEATS][LL_NAME_LEN + 1];
 static gate_race_t race_opts = {20, LL_SET_HOLESHOT, 0};
 static uint8_t meta_rev;
-static volatile bool cal_on, cal_fly;
+static volatile bool cal_on;
+static cal_fly_t *fly;       /* [GATE_SEATS] while a fly-by runs */
+static uint8_t fly_mask;
+/* Receiver trims (cal.h): everything in this file is on the trimmed scale; levels are mapped as
+ * they come in and a receiver node gets its thresholds mapped back (gate_node_thresholds). */
+static int8_t rx_trim[GATE_RECEIVERS];
+static uint8_t (*trim_map)[256];
+/* Receiver calibration: every receiver, this board included, scans these instead of its pilots. */
+static volatile bool sweep_on;
+static uint16_t sweep_freq[GATE_SEATS];
+static struct { uint32_t sum, n; } (*sweep_acc)[GATE_SEATS]; /* [GATE_RECEIVERS] */
 static volatile uint32_t dirty_ms; /* time of the last unsaved change, 0 = saved */
 /* Raceband R1..R8: the channel plan until a pilot is set otherwise, so a gate that has
  * never been configured still scans all eight pilots when it is powered on its own. */
@@ -66,7 +77,16 @@ typedef struct {
     char name[GATE_SEATS][LL_NAME_LEN + 1];
     uint8_t laps, flags, countdown;
     uint8_t rx[GATE_SEATS];
+    int8_t trim[GATE_RECEIVERS];
 } saved_t;
+typedef struct {   /* version 4 */
+    uint8_t version, gate_id;
+    uint16_t min_lap_ms;
+    ll_pilot_cfg_t pilot[GATE_SEATS];
+    char name[GATE_SEATS][LL_NAME_LEN + 1];
+    uint8_t laps, flags, countdown;
+    uint8_t rx[GATE_SEATS];
+} saved_v4_t;
 typedef struct {   /* version 3 */
     uint8_t version, gate_id;
     uint16_t min_lap_ms;
@@ -85,7 +105,8 @@ static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 esp_err_t gate_init(void) {
     seat = heap_caps_calloc(GATE_SEATS, sizeof(*seat), MALLOC_CAP_INTERNAL);
     passes = xQueueCreate(32, sizeof(gate_pass_t));
-    if (!seat || !passes) return ESP_ERR_NO_MEM;
+    trim_map = heap_caps_malloc(GATE_RECEIVERS * sizeof(*trim_map), MALLOC_CAP_INTERNAL);
+    if (!seat || !passes || !trim_map) return ESP_ERR_NO_MEM;
     for (unsigned j = 0; j < GATE_SEATS; j++) {
         lap_init(&seat[j].lap, DEFAULT_ENTER, DEFAULT_EXIT);
         seat[j].freq_mhz = RACEBAND[j];
@@ -95,6 +116,7 @@ esp_err_t gate_init(void) {
         lap_set_filter(&seat[j].lap, LAP_FILTER_EMA);
     }
     gate_load();
+    for (unsigned r = 0; r < GATE_RECEIVERS; r++) cal_trim_map(trim_map[r], rx_trim[r]);
     return ESP_OK;
 }
 
@@ -110,8 +132,8 @@ void gate_apply_plan(scan_config_t *c) {
     c->enabled = 0;
     for (unsigned j = 0; j < GATE_SEATS; j++) {
         snprintf(c->ch[j].name, sizeof(c->ch[j].name), "P%u", j + 1);
-        uint32_t khz;
-        if (seat[j].freq_mhz && !seat[j].rx && profile_from_equiv_khz(p, seat[j].freq_mhz * 1000u, &khz)) {
+        uint32_t khz, mhz = sweep_on ? sweep_freq[j] : seat[j].rx ? 0 : seat[j].freq_mhz;
+        if (mhz && profile_from_equiv_khz(p, mhz * 1000u, &khz)) {
             seat[j].mapped = true;
             c->ch[j].khz = khz;
             c->enabled |= 1u << j;
@@ -160,11 +182,12 @@ static void queue_pass(unsigned j, uint32_t pass_ms, uint8_t peak) {
     xQueueSend(passes, &p, 0); /* full: the oldest stays, newest is lost; LoRa task drains fast */
 }
 
-/* Under mux. One level into the seat's calibration window. */
-static IRAM_ATTR void cal_feed(unsigned j, uint8_t v) {
-    if (!cal_fly) return;
-    if (!seat[j].cal_n) cal_auto_init(&seat[j].cal_fb, v);
-    else cal_auto_step(&seat[j].cal_fb, v);
+/* Under mux. The strongest recent level of any other seat. */
+static IRAM_ATTR uint8_t others_recent(unsigned j) {
+    uint8_t m = 0;
+    for (unsigned k = 0; k < GATE_SEATS; k++)
+        if (k != j && seat[k].rp > m) m = seat[k].rp;
+    return m;
 }
 
 IRAM_ATTR void gate_feed(unsigned j, int64_t t_us, uint8_t level) {
@@ -175,9 +198,19 @@ IRAM_ATTR void gate_feed(unsigned j, int64_t t_us, uint8_t level) {
     uint32_t pass_ms = 0;
     uint8_t peak = 0;
     portENTER_CRITICAL(&mux);
+    if (!sweep_on) level = trim_map[0][level];
     int64_t prev = seat[j].last_us;
     seat[j].last_us = t_us;
     lap_feed(&seat[j].lap, (uint32_t)(t_us / 1000), level, prev ? (uint32_t)(t_us - prev) : 0);
+    if (sweep_on) {  /* a measurement, not a pilot */
+        seat[j].last_lap = seat[j].lap.lap;
+        if (seat[j].lap.valid) {
+            sweep_acc[0][j].sum += seat[j].lap.level;
+            sweep_acc[0][j].n++;
+        }
+        portEXIT_CRITICAL(&mux);
+        return;
+    }
     if (seat[j].lap.valid && seat[j].lap.level > seat[j].hold) seat[j].hold = seat[j].lap.level;
     {
         uint8_t lv = seat[j].lap.valid ? seat[j].lap.level : 0, decay = seat[j].rp >> 5;
@@ -185,12 +218,13 @@ IRAM_ATTR void gate_feed(unsigned j, int64_t t_us, uint8_t level) {
     }
     if (cal_on && seat[j].lap.valid) {
         uint8_t v = seat[j].lap.level;
-        cal_feed(j, v);
         if (v < seat[j].cal_lo) seat[j].cal_lo = v;
         if (v > seat[j].cal_hi) seat[j].cal_hi = v;
         seat[j].cal_sum += v;
         seat[j].cal_n++;
     }
+    if (fly && (fly_mask >> j) & 1 && seat[j].lap.valid)
+        cal_fly_step(&fly[j], (uint32_t)(t_us / 1000), seat[j].lap.level, others_recent(j));
     if (seat[j].lap.lap != seat[j].last_lap) {
         seat[j].last_lap = seat[j].lap.lap;
         pass_ms = seat[j].lap.pass_ms;
@@ -207,6 +241,8 @@ IRAM_ATTR void gate_feed(unsigned j, int64_t t_us, uint8_t level) {
 void gate_remote_levels(unsigned j, uint8_t level, uint8_t hold, bool crossing, bool on) {
     if (j >= GATE_SEATS) return;
     portENTER_CRITICAL(&mux);
+    level = trim_map[seat[j].rx][level];
+    hold = trim_map[seat[j].rx][hold];
     seat[j].ext_on = on;
     seat[j].ext_level = on ? level : 0;
     seat[j].ext_cross = on && crossing;
@@ -216,12 +252,13 @@ void gate_remote_levels(unsigned j, uint8_t level, uint8_t hold, bool crossing, 
         uint8_t decay = seat[j].rp >> 2;  /* polls are ~50 ms apart: decay faster than per scan */
         seat[j].rp = hold >= seat[j].rp ? hold : (uint8_t)(seat[j].rp - (decay ? decay : 1));
         if (cal_on && level) {
-            cal_feed(j, level);
             if (level < seat[j].cal_lo) seat[j].cal_lo = level;
             if (hold > seat[j].cal_hi) seat[j].cal_hi = hold;
             seat[j].cal_sum += level;
             seat[j].cal_n++;
         }
+        /* the highest level since the last poll: a crossing is only a few polls long */
+        if (fly && (fly_mask >> j) & 1) cal_fly_step(&fly[j], now_ms(), hold, others_recent(j));
     }
     portEXIT_CRITICAL(&mux);
 }
@@ -230,6 +267,7 @@ void gate_remote_levels(unsigned j, uint8_t level, uint8_t hold, bool crossing, 
 void gate_remote_pass(unsigned j, uint32_t pass_ms, uint8_t peak) {
     if (j >= GATE_SEATS) return;
     portENTER_CRITICAL(&mux);
+    peak = trim_map[seat[j].rx][peak];
     bool pass = !seat[j].have_prev || (int32_t)(pass_ms - seat[j].prev_pass_ms) >= (int32_t)min_lap_ms;
     portEXIT_CRITICAL(&mux);
     if (pass) queue_pass(j, pass_ms, peak);
@@ -274,14 +312,12 @@ void gate_set_node_mode(void) {
 
 bool gate_is_node(void) { return node_mode; }
 
-void gate_cal_start(bool fly_by) {
+void gate_cal_start(void) {
     portENTER_CRITICAL(&mux);
-    cal_fly = fly_by;
     for (unsigned j = 0; j < GATE_SEATS; j++) {
         seat[j].cal_lo = 255;
         seat[j].cal_hi = 0;
         seat[j].cal_sum = seat[j].cal_n = 0;
-        seat[j].cal_fb.state = CAL_WAIT_RISE; /* cal_feed re-inits it on the first sample */
     }
     cal_on = true;
     portEXIT_CRITICAL(&mux);
@@ -292,12 +328,6 @@ void gate_cal_finish(gate_cal_t *out) {
     cal_on = false;
     for (unsigned j = 0; j < GATE_SEATS; j++) {
         bool any = seat[j].cal_n > 0;
-        if (cal_fly) {
-            out->lo[j] = any ? seat[j].cal_fb.noise : 0;
-            out->hi[j] = any ? seat[j].cal_fb.peak : 0;
-            out->avg[j] = any && seat[j].cal_fb.state == CAL_DONE; /* only set for a seat that fed */
-            continue;
-        }
         out->lo[j] = any ? seat[j].cal_lo : 0;
         out->hi[j] = any ? seat[j].cal_hi : 0;
         out->avg[j] = any ? (uint8_t)(seat[j].cal_sum / seat[j].cal_n) : 0;
@@ -305,16 +335,152 @@ void gate_cal_finish(gate_cal_t *out) {
     portEXIT_CRITICAL(&mux);
 }
 
-bool gate_cal_auto_done(void) {
-    bool any = false, all = true;
+bool gate_fly_start(uint8_t pilots) {
+    uint8_t m = 0;
+    for (unsigned j = 0; j < GATE_SEATS; j++)
+        if (seat[j].freq_mhz && (!pilots || (pilots >> j) & 1)) m |= (uint8_t)(1u << j);
+    if (!m || fly) return false;
+    cal_fly_t *f = heap_caps_calloc(GATE_SEATS, sizeof(*f), MALLOC_CAP_INTERNAL); /* fed under a spinlock */
+    if (!f) return false;
+    for (unsigned j = 0; j < GATE_SEATS; j++) cal_fly_init(&f[j]);
     portENTER_CRITICAL(&mux);
-    for (unsigned j = 0; j < GATE_SEATS; j++) {
-        if (!seat[j].freq_mhz) continue;
-        any = true;
-        if (!seat[j].cal_n || seat[j].cal_fb.state != CAL_DONE) all = false;
-    }
+    fly_mask = m;
+    fly = f;
     portEXIT_CRITICAL(&mux);
-    return any && all;
+    return true;
+}
+
+bool gate_fly_done(void) {
+    if (!fly) return true;
+    bool all = true;
+    for (unsigned j = 0; j < GATE_SEATS; j++) {
+        if (!((fly_mask >> j) & 1)) continue;
+        portENTER_CRITICAL(&mux);
+        if (!cal_fly_done(&fly[j], now_ms())) all = false;
+        portEXIT_CRITICAL(&mux);
+    }
+    return all;
+}
+
+void gate_fly_finish(gate_cal_t *out) {
+    memset(out, 0, sizeof(*out));
+    if (!fly) return;
+    for (unsigned j = 0; j < GATE_SEATS; j++) {
+        if (!((fly_mask >> j) & 1)) continue;
+        portENTER_CRITICAL(&mux);
+        out->avg[j] = cal_fly_done(&fly[j], now_ms());
+        out->lo[j] = fly[j].quiet;
+        out->hi[j] = fly[j].peak;
+        portEXIT_CRITICAL(&mux);
+    }
+    portENTER_CRITICAL(&mux);
+    cal_fly_t *f = fly;
+    fly = NULL;
+    portEXIT_CRITICAL(&mux);
+    free(f);
+    for (unsigned j = 0; j < GATE_SEATS; j++) {
+        ll_pilot_cfg_t c;
+        if (!out->avg[j] || !gate_get_pilot(j + 1, &c)) continue;
+        cal_thresholds(out->lo[j], out->hi[j], &c.enter_at, &c.exit_at);
+        gate_set_pilot(j + 1, &c);
+    }
+}
+
+uint8_t gate_get_gain(void) {
+    unsigned g;
+    return radio_get_gain(&g) == RADIO_GAIN_HARDWARE ? NW_GAIN_AUTO : (uint8_t)g;
+}
+
+void gate_set_gain(uint8_t gain) {
+    if (gain != NW_GAIN_AUTO && gain > radio_caps()->gain_max) return;
+    scan_config_t c;
+    scanner_get_config(&c);
+    c.gain_mode = gain == NW_GAIN_AUTO ? RADIO_GAIN_HARDWARE : RADIO_GAIN_MANUAL;
+    if (gain != NW_GAIN_AUTO) c.gain = gain;
+    scanner_set_config(&c);
+}
+
+bool gate_sweep(const uint16_t *freq) {
+    if (freq && !sweep_acc) {
+        void *a = heap_caps_calloc(GATE_RECEIVERS, sizeof(*sweep_acc), MALLOC_CAP_INTERNAL);
+        if (!a) return false;
+        sweep_acc = a;
+    }
+    bool was_on = sweep_on;
+    portENTER_CRITICAL(&mux);
+    if (freq) memcpy(sweep_freq, freq, sizeof(sweep_freq));
+    sweep_on = freq != NULL;
+    portEXIT_CRITICAL(&mux);
+    static uint8_t race_gain;
+    if (freq && !was_on) race_gain = gate_get_gain();
+    gate_set_gain(freq ? GATE_CAL_GAIN : race_gain);
+    scan_config_t c;
+    scanner_get_config(&c);
+    gate_apply_plan(&c);
+    scanner_set_config(&c);
+    gate_reset_levels();
+    return true;
+}
+
+bool gate_sweeping(void) { return sweep_on; }
+
+void gate_sweep_clear(void) {
+    portENTER_CRITICAL(&mux);
+    memset(sweep_acc, 0, GATE_RECEIVERS * sizeof(*sweep_acc));
+    portEXIT_CRITICAL(&mux);
+}
+
+void gate_sweep_sample(unsigned r, const uint8_t level[GATE_SEATS]) {
+    portENTER_CRITICAL(&mux);
+    if (sweep_on)
+        for (unsigned j = 0; j < GATE_SEATS; j++)
+            if (level[j]) {
+                sweep_acc[r][j].sum += level[j];
+                sweep_acc[r][j].n++;
+            }
+    portEXIT_CRITICAL(&mux);
+}
+
+uint8_t gate_sweep_mean(unsigned r, unsigned j) {
+    portENTER_CRITICAL(&mux);
+    uint32_t sum = sweep_acc[r][j].sum, n = sweep_acc[r][j].n;
+    portEXIT_CRITICAL(&mux);
+    return n ? (uint8_t)((sum + n / 2) / n) : 0;
+}
+
+void gate_node_seat(unsigned n, unsigned j, uint16_t *freq, uint8_t *enter, uint8_t *exit_) {
+    if (sweep_on) {  /* thresholds nothing reaches: no passes while measuring */
+        *freq = sweep_freq[j];
+        *enter = 254;
+        *exit_ = 253;
+        return;
+    }
+    ll_pilot_cfg_t p;
+    gate_get_pilot(j + 1, &p);
+    *freq = seat[j].rx == n ? p.freq_mhz : 0;
+    *enter = cal_trim_unmap(trim_map[n], p.enter_at);
+    *exit_ = cal_trim_unmap(trim_map[n], p.exit_at);
+    if (*exit_ >= *enter) {  /* rounded together at the end of the scale */
+        if (*enter < 2) *enter = 2;
+        *exit_ = *enter - 1;
+    }
+}
+
+void gate_get_trims(int8_t out[GATE_RECEIVERS]) { memcpy(out, rx_trim, sizeof(rx_trim)); }
+
+void gate_set_trims(const int8_t in[GATE_RECEIVERS]) {
+    for (unsigned r = 0; r < GATE_RECEIVERS; r++) {
+        int t = in[r] > CAL_TRIM_MAX ? CAL_TRIM_MAX : in[r] < -CAL_TRIM_MAX ? -CAL_TRIM_MAX : in[r];
+        if (t == rx_trim[r]) continue;
+        uint8_t m[256];
+        cal_trim_map(m, t);
+        portENTER_CRITICAL(&mux);
+        rx_trim[r] = (int8_t)t;
+        memcpy(trim_map[r], m, sizeof(m));
+        meta_rev++;
+        portEXIT_CRITICAL(&mux);
+        dirty_ms = now_ms() | 1;
+    }
 }
 
 void gate_sim_pass(unsigned pilot) {
@@ -487,6 +653,7 @@ esp_err_t gate_save(void) {
     s.flags = race_opts.flags;
     s.countdown = race_opts.countdown;
     for (unsigned j = 0; j < GATE_SEATS; j++) s.rx[j] = seat[j].rx;
+    memcpy(s.trim, rx_trim, sizeof(s.trim));
     if (node_mode) return ESP_OK;
     nvs_handle_t h;
     esp_err_t e = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h);
@@ -511,6 +678,9 @@ void gate_load(void) {
         if (len == sizeof(saved_t)) {
             memcpy(&s, raw, sizeof(s));
             ok = s.version == SAVED_VERSION;
+        } else if (len == sizeof(saved_v4_t)) {  /* version 4: no trims yet */
+            memcpy(&s, raw, sizeof(saved_v4_t));
+            ok = s.version == 4;
         } else if (len == sizeof(saved_v3_t)) {  /* version 3: every pilot on this board */
             memcpy(&s, raw, sizeof(saved_v3_t));
             ok = s.version == 3;
@@ -531,6 +701,9 @@ void gate_load(void) {
             seat[j].lap.exit_at = c->exit_at;
         }
         if (s.version == SAVED_VERSION)
+            for (unsigned r = 0; r < GATE_RECEIVERS; r++)
+                if (s.trim[r] >= -CAL_TRIM_MAX && s.trim[r] <= CAL_TRIM_MAX) rx_trim[r] = s.trim[r];
+        if (s.version >= 4)
             for (unsigned j = 0; j < GATE_SEATS; j++) seat[j].rx = s.rx[j] <= GATE_MAX_NODES ? s.rx[j] : 0;
         if (s.version >= 3) {
             for (unsigned j = 0; j < GATE_SEATS; j++) {

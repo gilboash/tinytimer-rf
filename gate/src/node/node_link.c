@@ -132,6 +132,7 @@ static esp_err_t slave_open(void) {
 
 static void apply_cfg(const nw_req_cfg_t *c) {
     gate_set_min_lap_ms(c->min_lap_ms);
+    gate_set_gain(c->gain);
     for (unsigned j = 0; j < NW_SEATS; j++) {
         ll_pilot_cfg_t p = {c->seat[j].freq_mhz, c->seat[j].enter_at, c->seat[j].exit_at};
         if (!gate_set_pilot(j + 1, &p)) {  /* bad thresholds: keep the channel off */
@@ -220,6 +221,7 @@ typedef struct {
     uint8_t rev, node_rev;      /* table revision we hold / the node reports */
     nw_seat_t sent[NW_SEATS];
     uint16_t sent_min_lap;
+    uint8_t sent_gain;
     uint8_t fails;
     volatile uint8_t sim;  /* pilot to inject a test pass for at the next poll (0 = none) */
     node_status_t st;
@@ -251,14 +253,17 @@ static bool poll_node(unsigned n, uint8_t *req_id) {
     /* The table this node should scan: its pilots, every other pilot off. */
     nw_req_cfg_t cfg = {0};
     cfg.min_lap_ms = gate_min_lap_ms();
+    cfg.gain = gate_get_gain();
     for (unsigned j = 0; j < NW_SEATS; j++) {
-        ll_pilot_cfg_t p;
-        gate_get_pilot(j + 1, &p);
-        cfg.seat[j] = (nw_seat_t){gate_get_rx(j + 1) == n ? p.freq_mhz : 0, p.enter_at, p.exit_at};
+        uint16_t f;
+        uint8_t en, ex;
+        gate_node_seat(n, j, &f, &en, &ex);
+        cfg.seat[j] = (nw_seat_t){f, en, ex};
     }
-    if (memcmp(cfg.seat, q->sent, sizeof(q->sent)) || cfg.min_lap_ms != q->sent_min_lap) {
+    if (memcmp(cfg.seat, q->sent, sizeof(q->sent)) || cfg.min_lap_ms != q->sent_min_lap || cfg.gain != q->sent_gain) {
         memcpy(q->sent, cfg.seat, sizeof(q->sent));
         q->sent_min_lap = cfg.min_lap_ms;
+        q->sent_gain = cfg.gain;
         q->rev = q->rev == 255 ? 1 : q->rev + 1;
     }
     cfg.cfg_rev = q->rev;
@@ -286,9 +291,11 @@ static bool poll_node(unsigned n, uint8_t *req_id) {
     if (sim && q->sim == sim) q->sim = 0;  /* delivered */
     np_got_t got[NW_PASSES];
     unsigned ng = np_take(&q->peer, &r, now, got);
-    for (unsigned k = 0; k < ng; k++)
+    bool sweep = gate_sweeping(), current = r.cfg_rev == q->rev;
+    if (sweep && current) gate_sweep_sample(n, r.level);
+    for (unsigned k = 0; k < ng && !sweep; k++)
         if (gate_get_rx(got[k].pilot) == n) gate_remote_pass(got[k].pilot - 1, got[k].pass_ms, got[k].peak);
-    for (unsigned j = 0; j < GATE_SEATS; j++)
+    for (unsigned j = 0; j < GATE_SEATS && !sweep && current; j++)  /* !current: levels of what it scanned before */
         if (gate_get_rx(j + 1) == n)
             gate_remote_levels(j, r.level[j], r.hold[j], (r.crossing >> j) & 1, (r.scanning >> j) & 1);
     portENTER_CRITICAL(&smux);
@@ -351,7 +358,7 @@ static void bus_recover(void) {
 
 /* One receiver slot per call, each slot POLL_MS / GATE_MAX_NODES apart, so every receiver is
  * polled every POLL_MS and a call blocks for one transaction at most (~10 ms). Runs from the
- * LoRa task's loop: the master has no heap left for a task of its own. */
+ * LoRa task's loop, which runs with or without a working radio. */
 void node_link_master_tick(void) {
     static uint8_t req_id, slot;
     static uint32_t cycle, next_ms;
@@ -365,7 +372,7 @@ void node_link_master_tick(void) {
     for (unsigned p = 1; p <= GATE_SEATS; p++)
         if (gate_get_rx(p) == slot) assigned = true;
     peers[slot].st.assigned = assigned;
-    if (!(assigned || boot_probe || cycle % PROBE_EVERY == slot)) return;
+    if (!(assigned || boot_probe || gate_sweeping() || cycle % PROBE_EVERY == slot)) return;
     static uint32_t last_recover, last_any_ok;
     if (poll_node(slot, &req_id)) {
         last_any_ok = now;
@@ -413,14 +420,6 @@ void node_link_boot_wait(void) {
 void node_link_bus_info(unsigned *recov, unsigned *boot_ms) {
     *recov = recoveries;
     *boot_ms = boot_wait_ms;
-}
-
-static void master_task(void *arg) {  /* only when the LoRa task is not running */
-    (void)arg;
-    for (;;) {
-        node_link_master_tick();
-        vTaskDelay(pdMS_TO_TICKS(2));
-    }
 }
 
 static esp_err_t master_open(void) {
@@ -561,8 +560,5 @@ esp_err_t node_link_start(void) {
         link_printf("NODE {\"err\":\"i2c master %s\"}\n", esp_err_to_name(e));
         return ESP_OK;
     }
-    lora_stats_t ls;
-    lora_link_stats(&ls);
-    if (!ls.up) xTaskCreate(master_task, "nodes", 3072, NULL, 5, NULL);  /* else lora_task ticks it */
     return ESP_OK;
 }

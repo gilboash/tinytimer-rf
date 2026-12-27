@@ -13,6 +13,7 @@
 #include "board_pins.h"
 extern "C" {
 #include "gate.h"
+#include "calib.h"
 #include "link.h"
 }
 #include "lora_link.h"
@@ -140,10 +141,11 @@ static volatile bool status_now;
 static volatile bool rssi_req;  /* LORA RSSI: sample the channel's signal level from the LoRa task */
 static volatile bool cfg_ack_pending;
 static uint16_t cfg_ack_seq;
-static bool cal_active;
-static uint32_t cal_end_ms;
-static uint16_t cal_seq;
-static uint8_t cal_kind;
+static uint16_t cal_seq;       /* the base's last request, 0 = none */
+/* The result of the last calibration, sent CAL_SENDS times: nothing acknowledges it. */
+#define CAL_SENDS 3
+static uint8_t cal_buf[sizeof(ll_cal_res_t)], cal_len, cal_left;
+static uint32_t cal_next_ms;
 static uint32_t live_until_ms, last_live_ms;  // live level streaming window (0 = off)
 static uint16_t live_seq;
 static volatile bool sync_pending;
@@ -433,13 +435,10 @@ static void handle_rx() {
         } else if (buf[0] == LL_MAGIC_CAL && len == sizeof(ll_cal_req_t) && buf[1] == LL_VERSION) {
             ll_cal_req_t q;
             memcpy(&q, buf, sizeof(q));
-            if ((q.gate_id == gate_id() || q.gate_id == 0xFF) && !cal_active && q.kind <= LL_CAL_AUTO && q.seq != cal_seq) {  /* the base repeats a request */
-                gate_cal_start(q.kind == LL_CAL_AUTO);
-                cal_active = true;
+            /* the base repeats a request: the same seq is not a new one */
+            if ((q.gate_id == gate_id() || q.gate_id == 0xFF) && q.seq != cal_seq && calib_start(q.kind, q.secs, q.pilots)) {
                 cal_seq = q.seq;
-                cal_kind = q.kind;
-                unsigned max_s = q.kind == LL_CAL_AUTO ? 30 : 10;
-                cal_end_ms = now_ms() + (uint32_t)(q.secs < 1 ? 1 : q.secs > max_s ? max_s : q.secs) * 1000;
+                cal_left = 0;
             }
         }
     }
@@ -474,6 +473,7 @@ static void send_sync() {
         memcpy(y.name[n - 1], nm, LL_NAME_LEN);
         y.rx[n - 1] = gate_get_rx(n);
     }
+    gate_get_trims(y.trim);
     transmit(&y, sizeof(y));
 }
 
@@ -494,19 +494,29 @@ static void send_live() {
     transmit(&p, sizeof(p));
 }
 
-static void send_cal_result() {
-    gate_cal_t c;
-    gate_cal_finish(&c);
-    ll_cal_res_t r = {};
-    r.magic = LL_MAGIC_CALRES;
-    r.version = LL_VERSION;
-    r.gate_id = gate_id();
-    r.seq = cal_seq;
-    r.kind = cal_kind;
-    memcpy(r.lo, c.lo, sizeof(r.lo));
-    memcpy(r.avg, c.avg, sizeof(r.avg));
-    memcpy(r.hi, c.hi, sizeof(r.hi));
-    transmit(&r, sizeof(r));
+static void queue_cal_result(uint8_t kind, const gate_cal_t &c, ll_rxcal_t &x) {
+    static_assert(sizeof(ll_rxcal_t) <= sizeof(cal_buf), "cal_buf");
+    if (kind >= LL_CAL_RX) {
+        x.magic = LL_MAGIC_RXCAL;
+        x.version = LL_VERSION;
+        x.gate_id = gate_id();
+        x.seq = cal_seq;
+        memcpy(cal_buf, &x, cal_len = sizeof(x));
+    } else {
+        ll_cal_res_t r = {};
+        r.magic = LL_MAGIC_CALRES;
+        r.version = LL_VERSION;
+        r.gate_id = gate_id();
+        r.seq = cal_seq;
+        r.kind = kind;
+        memcpy(r.lo, c.lo, sizeof(r.lo));
+        memcpy(r.avg, c.avg, sizeof(r.avg));
+        memcpy(r.hi, c.hi, sizeof(r.hi));
+        memcpy(cal_buf, &r, cal_len = sizeof(r));
+    }
+    cal_left = CAL_SENDS;
+    cal_next_ms = now_ms();
+    status_now = true;  /* new thresholds or trims */
 }
 
 /* Wake the module, set it up for the link. The reset pin is not wired, so a chip left asleep by a warm
@@ -559,6 +569,12 @@ static void lora_task(void *) {
             }
         }
         node_link_master_tick();
+        {
+            uint8_t kind;
+            gate_cal_t c = {};
+            ll_rxcal_t x = {};
+            calib_tick(&kind, &c, &x);  /* started on USB: prints its result */
+        }
         vTaskDelay(pdMS_TO_TICKS(2));
     }
     start_rx();
@@ -601,9 +617,16 @@ static void lora_task(void *) {
             send_sync();
         }
         if (live_until_ms && (int32_t)(now - live_until_ms) >= 0) live_until_ms = 0;
-        if (cal_active && ((int32_t)(now - cal_end_ms) >= 0 || (cal_kind == LL_CAL_AUTO && gate_cal_auto_done()))) {
-            cal_active = false;
-            send_cal_result();
+        {
+            uint8_t kind;
+            gate_cal_t c = {};
+            ll_rxcal_t x = {};
+            if (calib_tick(&kind, &c, &x)) queue_cal_result(kind, c, x);
+        }
+        if (cal_left && (int32_t)(now - cal_next_ms) >= 0) {
+            cal_left--;
+            cal_next_ms = now + 700;
+            transmit(cal_buf, cal_len);
         }
         unsigned npend = 0;
         bool ready = false;

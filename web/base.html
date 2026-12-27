@@ -49,7 +49,13 @@
   <section class="card c12">
     <div class="row" style="justify-content:space-between"><h2 style="margin:0">Receivers</h2><span class="muted" id="rxCount"></span></div>
     <div id="rxList" style="margin-top:6px"></div>
-    <div class="help">Receiver 1 is the gate's own radio; receivers 2&ndash;5 are extra C5s on its I2C hub and appear here once the gate hears them. Each row shows the pilots that receiver scans and their level (start <b>Live levels</b> below to see it move). <b>Test pass</b> makes that receiver report a pass for the pilot, through the gate and LoRa to this page, and shows how long it took.</div>
+    <div class="row" style="margin-top:12px">
+      <button id="calRx" data-cal class="primary">Calibrate receivers</button>
+      <button id="calRxReset" data-cal>Clear trims</button>
+    </div>
+    <div class="muted" id="calRxMsg" style="margin-top:6px"></div>
+    <div class="help"><b>Calibrate receivers</b> once after building the gate, or after changing an antenna: put one quad with its VTX at 25 mW, on any analog channel, about 1 m in front of the gate, keep every other VTX off, and press. The gate finds the channel, reads it on every receiver and trims them so the same signal gives the same level on all of them. Then enter and exit mean the same whichever receiver a pilot is on.</div>
+    <div class="help">Receiver 1 is the gate's own radio; receivers 2&ndash;4 are extra C5s on its I2C hub and appear here once the gate hears them. Each row shows the pilots that receiver scans and their level (start <b>Live levels</b> below to see it move). <b>Test pass</b> makes that receiver report a pass for the pilot, through the gate and LoRa to this page, and shows how long it took.</div>
   </section>
 
   <section class="card c12">
@@ -57,16 +63,18 @@
     <table style="margin-top:8px"><thead><tr><th>Pilot</th><th title="which C5 scans this pilot: the gate itself, or a receiver node on its I2C bus">Receiver</th><th>Channel</th><th class="num">Enter <span class="u2">dB</span></th><th class="num">Exit <span class="u2">dB</span></th><th>Gate has</th><th class="num" title="highest level seen while measuring noise">Noise <span class="u2">dB</span></th><th class="num" title="highest level seen while measuring the peak">Peak <span class="u2">dB</span></th><th></th></tr></thead>
     <tbody id="prows"></tbody></table>
     <div class="row" style="margin-top:12px">
-      <button id="calNoise">1. Measure noise</button>
-      <button id="calPeak">2. Measure peak</button>
-      <button id="calApply" class="primary" disabled>3. Fill suggested thresholds</button>
-      <button id="calAuto" title="One press: every pilot flies through the gate once, thresholds are worked out and sent">Fly-by auto</button>
+      <button id="calAuto" data-cal class="primary" title="Every pilot flies through the gate once; the gate works out and sets the thresholds">Fly-by: all pilots</button>
       <button id="sendAll">Send all to gate</button>
       <button id="saveGate" title="Also store the settings in the gate's flash so it boots into them">Save on gate flash</button>
       <span class="muted" id="cmsg"></span>
     </div>
     <div class="muted" id="calAutoMsg" style="margin-top:6px"></div>
-    <div class="help"><b>Noise:</b> quads off or far away, press, wait ~7 s. <b>Peak:</b> press, then hold a powered quad in the gate (or fly through) for about 4 s &mdash; do each pilot in turn, or all together if they fly at once. Suggested thresholds sit 35% / 60% of the way from noise to peak. Settings are sent over LoRa and retried until the gate confirms; “Gate has” shows what the gate last reported (a status every 15 s). Channel off = pilot not scanned.</div>
+    <div class="row" style="margin-top:12px"><span class="muted">By hand:</span>
+      <button id="calNoise">1. Measure noise</button>
+      <button id="calPeak">2. Measure peak</button>
+      <button id="calApply" disabled>3. Fill suggested thresholds</button>
+    </div>
+    <div class="help"><b>Fly-by</b> sets the thresholds for this track: press it for one pilot (in the row) or for all, and fly through the gate once, then away from it, within a minute. Start away from the gate. The gate takes the peak of the pass and the level for the rest of the time, sets enter and exit 60% / 35% of the way between them, and saves them. A pilot it does not see pass keeps the old thresholds.<br><b>Noise:</b> quads off or far away, press, wait ~7 s. <b>Peak:</b> press, then hold a powered quad in the gate (or fly through) for about 4 s &mdash; do each pilot in turn, or all together if they fly at once. Suggested thresholds sit 35% / 60% of the way from noise to peak. Settings are sent over LoRa and retried until the gate confirms; “Gate has” shows what the gate last reported (a status every 15 s). Channel off = pilot not scanned.</div>
   </section>
 
   <section class="card c12">
@@ -223,7 +231,7 @@ function prows() {
       <td class="num"><input type="number" step="0.25" data-k="enter" value="${dbShow(sg ? sg[0] : p.enter)}"></td>
       <td class="num"><input type="number" step="0.25" data-k="exit" value="${dbShow(sg ? sg[1] : p.exit)}"></td>
       <td>${has}</td><td class="num">${calCell('noise', p.n)}</td><td class="num">${calCell('peak', p.n)}</td>
-      <td><button data-send>Send</button></td></tr>`;
+      <td><button data-send>Send</button> <button data-cal data-fly ${p.enabled && !calRun ? '' : 'disabled'}>Fly-by</button></td></tr>`;
   }).join('');
 }
 function rowBody(tr) {
@@ -243,35 +251,16 @@ $('#prows').addEventListener('change', e => {
   const n = +e.target.closest('tr').dataset.n;
   post('/api/pilot', { n, rx: +e.target.value }).then(r => { $('#cmsg').textContent = r.error || `P${n}: receiver sent to the gate`; e.target.blur(); });
 });
-$('#prows').addEventListener('click', e => { const tr = e.target.closest('tr'); if (tr && e.target.matches('[data-send]')) sendRow(tr); });
+$('#prows').addEventListener('click', e => { const tr = e.target.closest('tr'); if (tr && e.target.matches('[data-send]')) sendRow(tr); if (tr && e.target.matches('[data-fly]')) calStart('auto', +tr.dataset.n, $('#calAutoMsg')); });
+$('#calAuto').onclick = () => calStart('auto', 0, $('#calAutoMsg'));
+$('#calRx').onclick = () => calStart('rx', 0, $('#calRxMsg'));
+$('#calRxReset').onclick = () => { if (confirm('Clear the trims of all receivers?')) calStart('rxreset', 0, $('#calRxMsg')); };
 $('#sendAll').onclick = async () => { for (const tr of $('#prows').children) await sendRow(tr); $('#cmsg').textContent = 'all sent, waiting for the gate to confirm'; };
 $('#saveGate').onclick = async () => { await post('/api/gate/save'); $('#cmsg').textContent = 'save requested, sent to the gate'; };
 function cal(kind, btn) {
   btn.disabled = true; const t = btn.textContent; btn.textContent = 'measuring…';
   post('/api/gate/cal', { kind, secs: 4 });
   setTimeout(() => { btn.disabled = false; btn.textContent = t; }, 8000);
-}
-let autoReq = null;  // the fly-by run waiting for its result: { seq (undefined: the Mac server does not say), timer }
-$('#calAuto').onclick = async e => {
-  const b = e.target; b.disabled = true; clearTimeout(autoReq && autoReq.timer);
-  const a = autoReq = { timer: setTimeout(() => { if (autoReq === a) { autoReq = null; b.disabled = false; $('#calAutoMsg').textContent = 'no answer from the gate'; } }, 36000) };
-  $('#calAutoMsg').textContent = 'Fly each pilot through the gate once… (up to 30 s)';
-  const r = await post('/api/gate/cal', { kind: 'auto', secs: 30 });
-  if (autoReq !== a) return;  // the result came before the reply
-  if (r && r.error) { clearTimeout(a.timer); autoReq = null; b.disabled = false; $('#calAutoMsg').textContent = r.error; } else a.seq = r && r.seq;
-};
-async function autoApply(c) {
-  const ok = [], none = [];
-  App.cfg.pilots.forEach(p => {
-    const floor = c.lo[p.n - 1], peak = c.hi[p.n - 1];
-    if (!p.enabled) return;
-    if (!c.avg[p.n - 1] || !floor || !peak) { none.push('P' + p.n); return; }
-    sugg[p.n] = [Math.round(floor + 0.6 * (peak - floor)), Math.round(floor + 0.35 * (peak - floor))];  // same formula as step 3
-    ok.push(p.n);
-  });
-  $('#calAutoMsg').textContent = `done for pilots ${ok.join(', ') || 'none'}` + (none.length ? `; no pass seen: ${none.join(', ')}` : '');
-  prows();
-  for (const tr of $('#prows').children) if (ok.includes(+tr.dataset.n)) await sendRow(tr);
 }
 $('#calNoise').onclick = e => cal('noise', e.target); $('#calPeak').onclick = e => cal('peak', e.target);
 function calReady() {
@@ -406,7 +395,7 @@ onMsg(m => {
   else if (m.type === 'link') charts();
   else if (m.type === 'levels' && m.d.live) { liveLast = Date.now(); lbuf.push([Date.now() / 1000, m.d.l.map((v, i) => Math.max(v, m.d.h ? m.d.h[i] : 0))]); if (lbuf.length > 400) lbuf.splice(0, 100); liveUi(); liveDraw(); }
   else if (m.type === 'cfg') { prows(); liveDraw(); }
-  else if (m.type === 'cal') { calReady(); prows(); if (m.d.kind === 'auto' && autoReq && (autoReq.seq == null || autoReq.seq === m.d.seq)) { clearTimeout(autoReq.timer); autoReq = null; $('#calAuto').disabled = false; autoApply(m.d); } }
+  else if (m.type === 'cal') { calReady(); prows(); rxCard(); }
 });
 setInterval(() => { liveUi(); render(); charts(); document.querySelectorAll('.u2').forEach(e => e.textContent = levelShort()); }, 1000);
 </script>

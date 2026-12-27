@@ -27,6 +27,8 @@
     <div class="row" style="margin-top:8px"><button id="calPeak">2. Measure peak</button><span class="mono" id="peakV">–</span></div>
     <div class="help"><b>Noise:</b> quad off or far away, press, wait 4 s. <b>Peak:</b> press, then fly or hold the quad through the gate. Thresholds are placed at 35% / 60% of the way from noise to peak and filled in for you to apply.</div>
     <div class="row" style="margin-top:8px"><button id="calApply" class="primary" disabled>Fill thresholds</button></div>
+    <div class="row" style="margin-top:8px"><button id="calFly" data-cal>Fly-by: do it in one pass</button></div>
+    <div class="muted" id="calFlyMsg" style="margin-top:6px"></div>
     <hr style="border:0;border-top:1px solid var(--grid);margin:14px 0">
     <h2>Test pass</h2>
     <div class="row" id="simbtns"></div>
@@ -37,6 +39,9 @@
   <section class="card c6">
     <div class="row" style="justify-content:space-between"><h2 style="margin:0">Receivers</h2><span class="muted" id="rxCount"></span></div>
     <div id="rxList" style="margin-top:6px">no data (gate not on USB)</div>
+    <div class="row" style="margin-top:12px"><button id="calRx" data-cal>Calibrate receivers</button><button id="calRxReset" data-cal>Clear trims</button></div>
+    <div class="muted" id="calRxMsg" style="margin-top:6px"></div>
+    <div class="help">One VTX at 25 mW on any analog channel, about 1 m in front of the gate, all others off: the gate trims its receivers to read it the same.</div>
     <h2 style="margin-top:16px">This board's role</h2>
     <div class="row">
       <label class="field">Role<select id="roleSel"><option value="0">Receiver 1 · the gate (LoRa)</option><option value="1">Receiver 2</option><option value="2">Receiver 3</option><option value="3">Receiver 4</option><option value="4">Receiver 5</option></select></label>
@@ -158,6 +163,9 @@ $('#rxList').addEventListener('click', e => {
   rxTestStart(n, nodeUi);
   e.target.blur();
 });
+$('#calRx').onclick = () => calStart('rx', 0, $('#calRxMsg'));
+$('#calRxReset').onclick = () => { if (confirm('Clear the trims of all receivers?')) calStart('rxreset', 0, $('#calRxMsg')); };
+$('#calFly').onclick = () => calStart('auto', sel, $('#calFlyMsg'));
 $('#roleBtn').onclick = async () => {
   const r = +$('#roleSel').value;
   if (!confirm(r ? `Make this board receiver ${r + 1}? It restarts, stops using LoRa and waits for the gate.` : 'Make this board receiver 1, the gate? It restarts.')) return;

@@ -123,7 +123,7 @@ class App:
                            "net": None, "region": None, "pair_s": 0, "other_net": 0, "paired_gate": None,
                            "moved": None, "moving": False, "pair_until": 0}
         self.link = []  # [t, rssi, snr, kind] per packet the base heard
-        self.cal = {}   # "noise"/"peak"/"auto" -> last calibration the gate sent over LoRa
+        self.cal = {}   # "noise"/"peak"/"auto"/"rx" -> last calibration result; "rx" always has the trims in use
         self.edit_t = {}      # (kind, n) -> time of the last local edit, see adopt()
         self.synced_rev = None
         self.sync_asked = 0.0
@@ -257,7 +257,7 @@ class App:
 
     def gate_line(self, line):
         now = time.time()
-        m = re.match(r"^(LAP|LEVELS|GATE|LORA|CFG|STREAM) (\{.*\})$", line)
+        m = re.match(r"^(LAP|LEVELS|GATE|LORA|CALRES|CFG|STREAM) (\{.*\})$", line)
         if not m:
             self.term("gate", line)
             if line.startswith("INFO "):
@@ -288,12 +288,15 @@ class App:
                 SNR_METRIC = d["metric"] == "snr"
             self.gate_state["gate"] = d
             self.hub.publish({"type": "gate", "d": d})
+            self.on_trims(d.get("trim"))
             race = d.get("race") or {}
             self.adopt(pilots=[{"n": p["n"], "freq": p["freq"], "enter": p["enter"], "exit": p["exit"]} for p in d["pilots"]],
                        names=[p.get("name") for p in d["pilots"]],
                        settings={"laps": race["laps"], "holeshot": bool(race["holeshot"]), "countdown": race["countdown"]} if race else None,
                        min_lap_ms=d.get("min_lap_ms"),
                        rx=[p.get("rx", 0) for p in d["pilots"]])
+        elif kind == "CALRES":
+            self.on_cal(d)
         elif kind == "LORA":
             self.gate_state["lora"] = d
             self.hub.publish({"type": "lora", "d": d})
@@ -361,6 +364,7 @@ class App:
             self.hub.publish({"type": "status", "d": self.gate_status[d["gate"]]})
         elif ev == "sync":
             self.synced_rev = d.get("rev")
+            self.on_trims(d.get("trim"))
             self.adopt(names=d.get("names"), settings={"laps": d["laps"], "holeshot": bool(d["holeshot"]), "countdown": d["countdown"]},
                        min_lap_ms=d.get("min_lap_ms"), rx=d.get("rx"))
         elif ev == "live":
@@ -371,9 +375,9 @@ class App:
                 "e": sum(1 << i for i, v in enumerate(lv) if v), "live": True, "srv_t": now,
                 "dbfs": [None if v == 0 else round(level_to_dbfs(max(v, h)), 2) for v, h in zip(lv, hold)]}})
         elif ev == "cal":
-            kind = {1: "peak", 2: "auto"}.get(d.get("kind"), "noise")
-            self.cal[kind] = {"kind": kind, "gate": d.get("gate"), "seq": d.get("seq"), "t": now, "lo": d["lo"], "avg": d["avg"], "hi": d["hi"]}
-            self.hub.publish({"type": "cal", "d": self.cal[kind]})
+            self.on_cal(d)
+        elif ev == "rxcal":
+            self.on_cal(dict(d, kind=4 if d.get("reset") else 3))
         elif ev == "bad":
             bs["bad"] += 1
         elif ev == "cfg_tx":
@@ -399,6 +403,37 @@ class App:
             return True
         except Exception:
             return False
+
+    # ---------- calibration ----------
+    CAL_KINDS = ["noise", "peak", "auto", "rx", "rx"]   # LL_CAL_* in common/lap_link.h; 4 clears the trims
+
+    def on_cal(self, d):
+        """A result: the gate's CALRES line, or what the base heard over LoRa (both, with both on USB)."""
+        kind = self.CAL_KINDS[d.get("kind", 0)]
+        c = {k: d[k] for k in ("gate", "seq", "lo", "avg", "hi", "freq", "ok", "online", "raw", "trim") if k in d}
+        c.update(kind=kind, t=time.time(), result=True)
+        if kind == "rx":
+            c["reset"] = d["kind"] == 4
+        elif kind == "auto":   # the gate has set these thresholds: take them from its next report
+            for i, seen in enumerate(d["avg"]):
+                if seen:
+                    self.edit_t.pop(("p", i + 1), None)
+            self.send_dev("gate", "GATE?")
+        self.cal[kind] = c
+        self.hub.publish({"type": "cal", "d": c})
+
+    def on_trims(self, trim):
+        old = self.cal.get("rx") or {"kind": "rx"}
+        if trim and old.get("trim") != trim:
+            self.cal["rx"] = dict(old, trim=trim, result=False)
+            self.hub.publish({"type": "cal", "d": self.cal["rx"]})
+
+    def start_cal(self, kind, secs, pilot):
+        """Over LoRa when the base is on USB, else straight to the gate (which has no noise/peak command)."""
+        if self.send_dev("base", f"CAL {kind} {secs} {pilot}"):
+            return True
+        line = {"auto": f"CAL FLY {pilot} {secs}", "rx": f"CAL RX {secs}", "rxreset": "CAL RX RESET"}.get(kind)
+        return bool(line) and self.send_dev("gate", line)
 
     # ---------- settings live in the gate's flash ----------
     # What this server shows is adopted from what the gate reports (USB GATE? replies, or the base's
@@ -803,9 +838,14 @@ def make_handler(app):
                 if not line or not app.send_dev("base", line):
                     return self._send(409, {"error": "no base on USB"})
             elif path == "/api/gate/cal":
-                kind = body.get("kind") if body.get("kind") in ("peak", "auto") else "noise"
-                if not app.send_dev("base", f"CAL {kind} {int(body.get('secs', 30 if kind == 'auto' else 4))}"):
-                    return self._send(409, {"error": "no base on USB (calibration runs over LoRa)"})
+                kind = body.get("kind", "noise")
+                pilot = int(body.get("pilot") or 0)
+                if kind not in ("noise", "peak", "auto", "rx", "rxreset") or not 0 <= pilot <= 8:
+                    return self._send(400, {"error": "kind noise/peak/auto/rx/rxreset, pilot 0-8"})
+                if kind not in ("noise", "peak") and app.race["state"] in ("staging", "racing"):
+                    return self._send(409, {"error": "not during a race"})
+                if not app.start_cal(kind, max(0, int(body.get("secs") or 0)), pilot):
+                    return self._send(409, {"error": "no base or gate on USB"})
             elif path == "/api/gate/live":
                 if not app.send_dev("base", f"LIVE {max(0, min(60, int(body.get('secs', 60))))}"):
                     return self._send(409, {"error": "no base on USB (live levels come over LoRa)"})
