@@ -24,6 +24,7 @@ struct Settings {
     uint8_t countdown = 0;
     uint16_t min_lap_ms = 3000;
     uint8_t wifi_ch = AP_CHANNEL;  // hotspot channel, 1-13
+    char wifi_ssid[33] = AP_SSID;
 };
 // The base keeps the raw laps of the current round; the page works out standings,
 // finishes and call-outs and keeps the history (as the Chorus32 race page does).
@@ -73,9 +74,10 @@ struct Lock {
 
 static PilotCfg pilots[8];
 static Settings cfg;
-static bool ch_pending;  // wifi_ch changed: the hotspot moves ~1 s later, after the reply is sent
-static uint32_t ch_at;
-static uint8_t ch_want, ch_prev;  // ch_prev: channel actually running, restored if the move fails
+static bool wifi_pending;  // name or channel changed: the hotspot moves ~1 s later, after the reply is sent
+static uint32_t wifi_at;
+static uint8_t ch_prev;    // what is actually running, restored if the move fails
+static char ssid_prev[33];
 static Race race;
 static Preferences prefs;
 
@@ -187,6 +189,7 @@ static void cfg_to_json(JsonObject o) {
     s["countdown"] = cfg.countdown;
     s["min_lap_ms"] = cfg.min_lap_ms;
     s["wifi_ch"] = cfg.wifi_ch;
+    s["wifi_ssid"] = cfg.wifi_ssid;
 }
 
 static void save_cfg() {
@@ -195,6 +198,15 @@ static void save_cfg() {
     String s;
     serializeJson(d, s);
     prefs.putString("cfg", s);
+}
+
+// 1-32 bytes, and nothing that would break the JSON lines on USB
+static bool ssid_ok(const char *s) {
+    size_t n = strlen(s);
+    if (n < 1 || n > 32 || s[0] == ' ' || s[n - 1] == ' ') return false;
+    for (; *s; s++)
+        if ((uint8_t)*s < 0x20 || *s == 0x7F || *s == '"' || *s == '\\') return false;
+    return true;
 }
 
 static void load_cfg() {
@@ -223,6 +235,8 @@ static void load_cfg() {
     cfg.countdown = s2["countdown"] | cfg.countdown;
     cfg.min_lap_ms = s2["min_lap_ms"] | cfg.min_lap_ms;
     cfg.wifi_ch = constrain(s2["wifi_ch"] | (int)cfg.wifi_ch, 1, 13);
+    const char *ssid = s2["wifi_ssid"] | cfg.wifi_ssid;
+    if (ssid_ok(ssid)) strlcpy(cfg.wifi_ssid, ssid, sizeof(cfg.wifi_ssid));
 }
 
 // ------------------------------------------------------------ publishing ----
@@ -308,6 +322,9 @@ static void gate_status_to_json(JsonObject o, const GateStatus &g) {
 }
 
 static void base_to_json(JsonObject o) {
+    JsonObject wf = o["wifi"].to<JsonObject>();
+    wf["ssid"] = cfg.wifi_ssid;
+    wf["ch"] = cfg.wifi_ch;
     if (base.hello) {
         JsonObject h = o["hello"].to<JsonObject>();
         h["role"] = "lapbase";
@@ -795,18 +812,25 @@ void app_cfg_tx_result(bool ok) {
 
 // ----------------------------------------------------------------- loop ----
 void app_loop() {
-    int ch = 0;
+    bool move = false;
     {
         Lock l;
-        if (ch_pending && millis() - ch_at >= 1000) { ch = ch_want; ch_pending = false; }
+        if (wifi_pending && millis() - wifi_at >= 1000) { move = true; wifi_pending = false; }
     }
-    if (ch && !web_set_channel()) {
-        Lock l;
-        cfg.wifi_ch = ch_prev;
-        save_cfg();
-        Serial.printf("{\"ev\":\"wifi\",\"err\":\"channel %d failed\"}\n", ch);
-        app_term("base", "could not change the WiFi channel; staying on the old one");
+    if (move) {
+        bool ok = web_start_ap();
+        if (!ok) {
+            {
+                Lock l;
+                cfg.wifi_ch = ch_prev;
+                strlcpy(cfg.wifi_ssid, ssid_prev, sizeof(cfg.wifi_ssid));
+                save_cfg();
+            }
+            web_start_ap();
+        }
+        app_term("base", ok ? "the WiFi hotspot was restarted with its new name or channel" : "could not change the WiFi hotspot; it keeps its old name and channel");
         publish_cfg();
+        publish_base();
     }
     static double last_sec = 0;
     CfgReq req;
@@ -887,6 +911,26 @@ void app_loop() {
 }
 
 int app_wifi_ch() { return cfg.wifi_ch; }
+const char *app_wifi_ssid() { return cfg.wifi_ssid; }
+
+const char *app_set_wifi(int ch, const char *ssid) {
+    Lock l;
+    if (!ch) ch = cfg.wifi_ch;
+    if (!ssid) ssid = cfg.wifi_ssid;
+    if (ch < 1 || ch > 13) return "the channel must be 1-13";
+    if (!ssid_ok(ssid)) return "the name must be 1-32 characters (accents and emoji count for more), without quotes, backslashes or spaces at the ends";
+    if (ch == cfg.wifi_ch && !strcmp(ssid, cfg.wifi_ssid)) return nullptr;
+    if (!wifi_pending) {
+        ch_prev = cfg.wifi_ch;
+        strlcpy(ssid_prev, cfg.wifi_ssid, sizeof(ssid_prev));
+    }
+    cfg.wifi_ch = ch;
+    strlcpy(cfg.wifi_ssid, ssid, sizeof(cfg.wifi_ssid));
+    save_cfg();
+    wifi_at = millis();
+    wifi_pending = true;
+    return nullptr;
+}
 
 void app_init() {
     lk = xSemaphoreCreateRecursiveMutex();
@@ -976,19 +1020,16 @@ int app_post(const String &path, JsonDocument &body, String &resp) {
             int ch = body["wifi_ch"].is<int>() ? body["wifi_ch"].as<int>() : 0;
             if (ch < 1 || ch > 13) { resp = "{\"error\":\"wifi_ch must be an integer 1-13\"}"; return 400; }
         }
+        if (!body["wifi_ch"].isNull() || !body["wifi_ssid"].isNull()) {
+            const char *err = app_set_wifi(body["wifi_ch"] | 0, body["wifi_ssid"].isNull() ? nullptr : (body["wifi_ssid"] | ""));
+            if (err) { resp = String("{\"error\":\"") + err + "\"}"; return 400; }
+        }
         bool changed = false;
         auto upd = [&](auto &field, int v) { if ((int)field != v) { field = v; changed = true; } };
         if (!body["laps"].isNull()) upd(cfg.laps, constrain(body["laps"].as<int>(), 1, 99));
         if (!body["countdown"].isNull()) upd(cfg.countdown, constrain(body["countdown"].as<int>(), 0, 30));
         if (!body["holeshot"].isNull()) upd(cfg.holeshot, body["holeshot"].as<bool>() ? 1 : 0);
         if (!body["min_lap_ms"].isNull()) upd(cfg.min_lap_ms, constrain(body["min_lap_ms"].as<int>(), 1000, 120000));
-        if (!body["wifi_ch"].isNull()) {
-            int ch = body["wifi_ch"].as<int>();
-            if (ch != cfg.wifi_ch) {
-                if (!ch_pending) ch_prev = cfg.wifi_ch;
-                cfg.wifi_ch = ch; ch_want = ch; ch_at = millis(); ch_pending = true;
-            }
-        }
         save_cfg();
         if (changed) {
             set_edit_ms = millis() | 1;

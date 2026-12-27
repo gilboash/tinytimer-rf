@@ -18,7 +18,13 @@ struct PassEntry {
 #ifndef AP_CHANNEL
 #define AP_CHANNEL 6  // default hotspot channel; changed at runtime by the wifi_ch setting
 #endif
+#ifndef AP_SSID
+#define AP_SSID "tinytimer_breaking"  // default hotspot name; changed at runtime by the wifi_ssid setting
+#endif
 int app_wifi_ch();
+const char *app_wifi_ssid();
+// 0 / nullptr = keep. Saved, and the hotspot moves a second later. Returns what is wrong, or nullptr.
+const char *app_set_wifi(int ch, const char *ssid);
 void app_init();
 // Main loop task: race countdown, CFG queue, once-a-second housekeeping.
 void app_loop();
@@ -67,5 +73,5 @@ int app_post(const String &path, JsonDocument &body, String &resp);
 
 // web.cpp
 void web_start();
-bool web_set_channel();  // (re)start the hotspot on app_wifi_ch()
+bool web_start_ap();  // (re)start the hotspot with app_wifi_ssid() on app_wifi_ch(), and report it on USB
 void web_publish(const String &json);  // one SSE message to every connected phone

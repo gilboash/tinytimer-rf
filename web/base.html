@@ -26,12 +26,14 @@
   </section>
 
   <section class="card c12" id="wifiCard" hidden>
-    <h2 style="margin:0">WiFi hotspot</h2>
+    <div class="row" style="justify-content:space-between"><h2 style="margin:0">WiFi hotspot</h2><span class="mono ink2" id="wifiNow"></span></div>
     <div class="row" style="margin-top:10px">
-      <label class="field">Channel<input id="wifiCh" type="number" min="1" max="13" step="1"></label>
-      <button id="wifiBtn" style="align-self:end">Set channel</button>
+      <label class="field">Name<input id="wifiSsid" type="text" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false" style="width:240px"></label>
+      <label class="field">Channel<select id="wifiCh"></select></label>
+      <button id="wifiBtn" style="align-self:end">Apply</button>
     </div>
-    <div class="help">Channel 1 is needed for HDZero goggle lap display bridges. Phones reconnect after a change.</div>
+    <div class="muted" id="wifiMsg" style="margin-top:8px"></div>
+    <div class="help">The base's own open network that phones join for the race page. Give each base its own <b>name</b> when more than one is at the field. <b>Channel</b> 6 is the default; try 1 or 11 where WiFi is crowded. Channel 1 is needed for an HDZero goggles lap display. After a change every phone drops off: join the new name and open <b>http://192.168.4.1</b>. A running race carries on.</div>
   </section>
 
   <section class="card c6">
@@ -158,15 +160,22 @@ $('#regionBtn').onclick = () => {
   if (r === (App.base || {}).region) return;
   if (confirm(`Move the gate and this base to ${r === 'US915' ? 'US 915 MHz' : 'EU 868 MHz'}? Use the band allowed where you fly.`)) post('/api/lora/net', { region: r });
 };
+$('#wifiCh').innerHTML = Array.from({ length: 13 }, (_, i) => `<option value="${i + 1}">${i + 1}${i + 1 === 6 ? ' (default)' : i > 10 ? ' (not all phones)' : ''}</option>`).join('');
+let wifiShown = '';  // what the fields were last filled with: a base report must not wipe what is being typed
 function wifiUi() {
-  const s = App.cfg && App.cfg.settings;
-  $('#wifiCard').hidden = !(s && s.wifi_ch);
-  if (s && document.activeElement !== $('#wifiCh')) $('#wifiCh').value = s.wifi_ch;
+  const w = App.base && App.base.wifi;
+  $('#wifiCard').hidden = !w;
+  if (!w) return;
+  $('#wifiNow').textContent = `${w.ssid} · channel ${w.ch}`;
+  const k = JSON.stringify([w.ssid, w.ch]);
+  if (k !== wifiShown) { wifiShown = k; $('#wifiSsid').value = w.ssid; $('#wifiCh').value = w.ch; }
 }
-$('#wifiBtn').onclick = () => {
-  const v = parseInt($('#wifiCh').value, 10);
-  if (!(v >= 1 && v <= 13)) { wifiUi(); return; }
-  if (v !== App.cfg.settings.wifi_ch && confirm(`Move the hotspot to channel ${v}? Phones drop off and must rejoin.`)) post('/api/settings', { wifi_ch: v });
+$('#wifiBtn').onclick = async () => {
+  const w = App.base.wifi, ssid = $('#wifiSsid').value.trim(), ch = +$('#wifiCh').value;
+  if (ssid === w.ssid && ch === w.ch) { $('#wifiMsg').textContent = 'Nothing to change.'; return; }
+  if (!confirm(`Restart the hotspot as "${ssid}" on channel ${ch}? Every phone drops off and has to join it again.`)) return;
+  const r = await post('/api/settings', { wifi_ssid: ssid, wifi_ch: ch });
+  $('#wifiMsg').textContent = r && r.error ? r.error : `Restarting. Join "${ssid}" and open http://192.168.4.1`;
 };
 let gateText = '';
 function rxOnlineSet(st) {

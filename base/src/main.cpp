@@ -17,6 +17,7 @@
 //        CAL <rx [secs]|rxreset>      (receiver trims; comes back as {"ev":"rxcal",...})
 //        RXMAP <rx of pilot 1> ... <rx of pilot 8>   (0 = the gate, 1..4 = receiver node)
 //        SIMPASS <pilot>              (a test pass through the receiver that scans the pilot)
+//        WIFI? | WIFI <channel> <name>   (the hotspot; answers {"ev":"wifi",...})
 //        PAIR <secs>                  (0 = stop; offer this base's network to unpaired gates)
 //        NET <0-254> <EU868|US915>    (move this base and its gates; 0 = the open network)
 //        INFO
@@ -545,6 +546,16 @@ static void handleLine(String &l) {
     l.trim();
     if (l == "INFO") {
         printHello();
+        return;
+    }
+    if (l == "WIFI?") {
+        Serial.printf("{\"ev\":\"wifi\",\"ok\":1,\"ssid\":\"%s\",\"ch\":%d}\n", app_wifi_ssid(), app_wifi_ch());
+        return;
+    }
+    if (l.startsWith("WIFI ")) {
+        int sp = l.indexOf(' ', 5);
+        const char *err = app_set_wifi(l.substring(5).toInt(), sp > 0 ? l.c_str() + sp + 1 : nullptr);
+        if (err) Serial.printf("{\"ev\":\"err\",\"what\":\"wifi: %s\"}\n", err);
         return;
     }
     if (l == "RSSI") {  /* the channel's instantaneous signal level over 2 s, while receiving */

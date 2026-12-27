@@ -6,9 +6,6 @@
 #include "app.h"
 #include "web_assets.h"
 
-#ifndef AP_SSID
-#define AP_SSID "tinytimer_breaking"
-#endif
 // Open network (no password) by design: a phone at the track just joins. Define AP_PASS
 // (8+ characters) to turn WPA2 back on.
 
@@ -100,22 +97,24 @@ static void post_done(AsyncWebServerRequest *r) {
     r->send(code, "application/json", resp);
 }
 
-// (Re)start the hotspot on the saved channel; calling it again on a running AP moves it.
-bool web_set_channel() {
+// (Re)start the hotspot with the saved name and channel; on a running AP it moves it.
+bool web_start_ap() {
 #ifdef AP_PASS
-    return WiFi.softAP(AP_SSID, AP_PASS, app_wifi_ch(), 0, 4);
+    const char *pass = AP_PASS;
 #else
-    return WiFi.softAP(AP_SSID, nullptr, app_wifi_ch(), 0, 4);
+    const char *pass = nullptr;
 #endif
+    bool ok = WiFi.softAP(app_wifi_ssid(), pass, app_wifi_ch(), 0, 4);
+    Serial.printf("{\"ev\":\"wifi\",\"ok\":%d,\"ssid\":\"%s\",\"ch\":%d,\"ip\":\"%s\"}\n", ok, app_wifi_ssid(), app_wifi_ch(),
+                  WiFi.softAPIP().toString().c_str());
+    return ok;
 }
 
 void web_start() {
     WiFi.mode(WIFI_AP);
-    web_set_channel();
-    IPAddress ip = WiFi.softAPIP();
+    web_start_ap();
     char b[96];
-    snprintf(b, sizeof(b), "hotspot \"%s\" up, open http://%s", AP_SSID, ip.toString().c_str());
-    Serial.printf("{\"ev\":\"wifi\",\"ssid\":\"%s\",\"ip\":\"%s\"}\n", AP_SSID, ip.toString().c_str());
+    snprintf(b, sizeof(b), "hotspot \"%s\" up, open http://%s", app_wifi_ssid(), WiFi.softAPIP().toString().c_str());
     app_term("base", b);
 
     events.onConnect([](AsyncEventSourceClient *c) {
@@ -149,7 +148,7 @@ void web_start() {
         else portal_redirect(r);
     });
     dns.setErrorReplyCode(DNSReplyCode::NoError);
-    dns.start(53, "*", ip);
+    dns.start(53, "*", WiFi.softAPIP());
     xTaskCreate(dns_task, "dns", 3072, nullptr, 2, nullptr);
     server.begin();
 }

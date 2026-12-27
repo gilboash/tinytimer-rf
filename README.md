@@ -360,7 +360,8 @@ the computer-side server (`.venv/bin/python server/lapserver.py`) finds the mast
 ## First run
 
 1. Power the **gate unit** (power bank into the master's USB-C) and the **base**.
-2. On a phone join the WiFi network **`tinytimer_breaking`** (no password). The race page should pop up by itself
+2. On a phone join the WiFi network **`tinytimer_breaking`** (no password; the name can be changed on the **Base
+   station** page). The race page should pop up by itself
    (a "sign in to network" page). If it does not, open **http://192.168.4.1**. If the phone asks, choose to stay
    connected although there is no internet. On an iPhone the pop-up is a limited window: use *Open in Safari* for a
    real race (sound and screen-lock need it).
@@ -529,9 +530,10 @@ retried until confirmed) and shielded for 20 s from a stale report. A gate power
 as it was left, and every phone shows the same thing. Still per phone: round history, callout language and voice,
 beep, screen-awake.
 
-The base's **WiFi hotspot channel** (`wifi_ch`, 1-13, default 6, set on the Base station page) is kept in the base's
-flash. Use channel 1 for an ESP32 bridge that shows laps on HDZero goggles; phones may need to rejoin after a change. The
-computer server has no hotspot, so it does not have this setting.
+The base's **WiFi hotspot name and channel** (default `tinytimer_breaking`, channel 6; the **WiFi hotspot** card on the
+Base station page, or `WIFI <channel> <name>` on the base's terminal) are kept in the base's flash. Use a name of its
+own for each base when there are several at a field, and channel 1 for an ESP32 bridge that shows laps on HDZero goggles.
+A change restarts the hotspot, so phones have to join it again; a running race carries on.
 
 The **LoRa network and region** are kept by each board on its own (the gate in its flash, the base in its flash),
 set by pairing; see [Pairing](#pairing-a-gate-and-a-base).

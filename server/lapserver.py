@@ -327,6 +327,10 @@ class App:
             for k in ("net", "region", "other_net"):
                 if k in d:
                     bs[k] = d[k]
+            if bs.get("wifi") is None:
+                self.send_dev("base", "WIFI?")
+        elif ev == "wifi":
+            bs["wifi"] = {"ssid": d.get("ssid"), "ch": d.get("ch")}
         elif ev == "net":
             bs["net"], bs["region"] = d.get("net"), d.get("region")
             self.send_dev("base", "INFO")  # the pairing countdown and counters come with the hello
@@ -817,6 +821,14 @@ def make_handler(app):
                 app.publish_race()
                 return self._send(200, {"ok": True, "pushed_via": via})
             elif path == "/api/settings":
+                if "wifi_ch" in body or "wifi_ssid" in body:   # the base's hotspot
+                    w = app.base_state.get("wifi")
+                    if not w or not app.devices.get("base"):
+                        return self._send(409, {"error": "no base on USB"})
+                    ssid, ch = str(body.get("wifi_ssid", w["ssid"])).strip(), int(body.get("wifi_ch", w["ch"]))
+                    if not 1 <= ch <= 13 or not 1 <= len(ssid.encode()) <= 32 or any(c in '"\\' or ord(c) < 32 for c in ssid):
+                        return self._send(400, {"error": "channel 1-13; name 1-32 characters without quotes or backslashes"})
+                    app.send_dev("base", f"WIFI {ch} {ssid}")
                 st = app.cfg["settings"]
                 before = dict(st)
                 for k in ("laps", "countdown", "min_lap_ms"):
