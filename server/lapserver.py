@@ -546,6 +546,9 @@ class App:
 
 
 # ---------- serial plumbing ----------
+SILENT_S = 12
+
+
 class Dev:
     def __init__(self, port, kind, app):
         self.port, self.kind, self.app = port, kind, app
@@ -566,10 +569,16 @@ class Dev:
         buf = b""
         handler = self.app.gate_line if self.kind == "gate" else self.app.base_line
         try:
+            heard = time.time()
             while self.alive:
                 chunk = self.ser.read(512)
                 if not chunk:
+                    # Both boards talk at least every few seconds. A USB port can go dead for good
+                    # with the board running fine; opening it again (port_watcher) revives it.
+                    if time.time() - heard > SILENT_S:
+                        raise RuntimeError(f"silent for {SILENT_S} s, reopening")
                     continue
+                heard = time.time()
                 buf += chunk
                 while b"\n" in buf:
                     line, buf = buf.split(b"\n", 1)
