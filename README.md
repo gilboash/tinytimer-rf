@@ -2,6 +2,13 @@
 
 <img src="web/breaking_carbon.jpg" alt="Breaking Carbon" height="80">
 
+<p align="center">
+  <img src="docs/images/tinytimer-reel.webp" alt="The tinytimer rf film: gate and base units, phone setup, calibration and a race" width="360">
+</p>
+
+*The 44-second tour: gate, base, setup, calibration and a race. The units and the race page are real; the pilots,
+drones and field are computer-made, and the race is staged.*
+
 **Analog FPV lap timing for up to 8 pilots, with a gate you can grow.**
 The **gate** listens to the pilots' 5.8 GHz video channels: one XIAO ESP32-C5 does it alone, or add up to three more
 C5 **receivers** on a small I2C hub so every pilot is sampled more often. A tiny **base** station receives the laps over
